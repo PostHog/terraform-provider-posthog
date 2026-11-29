@@ -25,6 +25,9 @@ import (
 
 const testProjectSettingsProjectID = "123"
 
+// testProjectSettingsOrganizationID is a UUID, so the client uses it without a lookup.
+const testProjectSettingsOrganizationID = "00000000-0000-4000-8000-000000000123"
+
 // cohortFilterJSON is a single cohort-referencing test_account_filters entry, reused
 // across the parse and cohort_name-stripping tests.
 const cohortFilterJSON = `[{"key":"id","type":"cohort","value":2,"operator":"in"}]`
@@ -644,18 +647,24 @@ type fakeProjectSettingsAPI struct {
 	// getStatus and postStatus, when set, are returned by the retention read and set instead of a result.
 	getStatus  int
 	postStatus int
-	calls      []string
-	posted     []int64
+	// orgStatus, when set, is returned by the organization's projects route instead of the settings.
+	orgStatus int
+	calls     []string
+	posted    []int64
 }
 
 func (f *fakeProjectSettingsAPI) client() httpclient.PosthogClient {
 	envPath := "/api/environments/" + testProjectSettingsProjectID + "/"
+	orgPath := "/api/organizations/" + testProjectSettingsOrganizationID + "/projects/" + testProjectSettingsProjectID + "/"
 	retentionPath := "/api/projects/" + testProjectSettingsProjectID + "/events_retention/"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == envPath && (r.Method == http.MethodPatch || r.Method == http.MethodGet):
+		case r.URL.Path == orgPath && f.orgStatus != 0:
+			w.WriteHeader(f.orgStatus)
+			_, _ = w.Write([]byte(`{"detail":"Not found."}`))
+		case (r.URL.Path == envPath || r.URL.Path == orgPath) && (r.Method == http.MethodPatch || r.Method == http.MethodGet):
 			assert.NoError(f.t, json.NewEncoder(w).Encode(httpclient.Environment{ID: 123, HeatmapsOptIn: util.BoolPtr(true)}))
 		case r.URL.Path == retentionPath && r.Method == http.MethodGet && f.getStatus != 0:
 			w.WriteHeader(f.getStatus)
@@ -869,4 +878,55 @@ func TestProjectSettingsModifyPlanRetentionWarning(t *testing.T) {
 			assert.Contains(t, resp.Diagnostics.Warnings()[0].Detail(), test.want)
 		})
 	}
+}
+
+// newOrganizationProjectSettingsModel is a settings model whose provider names an organization.
+func newOrganizationProjectSettingsModel() ProjectSettingsModel {
+	m := newProjectSettingsModel()
+	m.InitializeOrganizationID(testProjectSettingsOrganizationID)
+	return m
+}
+
+// TestProjectSettingsOrganizationRoute covers the route choice: PostHog takes the
+// organization of /api/environments/{id}/ from the one the user last opened, so a
+// key scoped to the project's organization needs the organization's route.
+func TestProjectSettingsOrganizationRoute(t *testing.T) {
+	orgProject := "/api/organizations/" + testProjectSettingsOrganizationID + "/projects/" + testProjectSettingsProjectID + "/"
+	env := "/api/environments/" + testProjectSettingsProjectID + "/"
+	getRetention := "GET /api/projects/" + testProjectSettingsProjectID + "/events_retention/"
+
+	t.Run("read and update use the organization's route when it has the project", func(t *testing.T) {
+		api := &fakeProjectSettingsAPI{t: t}
+		client := api.client()
+		model := newOrganizationProjectSettingsModel()
+
+		_, _, err := ProjectSettingsOps{}.Read(context.Background(), client, model)
+		require.NoError(t, err)
+		_, _, err = ProjectSettingsOps{}.Update(context.Background(), client, model, projectSettingsRequest{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"GET " + orgProject, getRetention, getRetention, "PATCH " + orgProject}, api.calls)
+	})
+
+	t.Run("a project in another organization falls back to the environment route", func(t *testing.T) {
+		api := &fakeProjectSettingsAPI{t: t, orgStatus: http.StatusNotFound}
+		client := api.client()
+		model := newOrganizationProjectSettingsModel()
+
+		read, _, err := ProjectSettingsOps{}.Read(context.Background(), client, model)
+		require.NoError(t, err)
+		require.NotNil(t, read.HeatmapsOptIn)
+		_, _, err = ProjectSettingsOps{}.Update(context.Background(), client, model, projectSettingsRequest{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"GET " + orgProject, "GET " + env, getRetention, getRetention, "PATCH " + orgProject, "PATCH " + env}, api.calls)
+	})
+
+	t.Run("a refused organization route fails without falling back", func(t *testing.T) {
+		api := &fakeProjectSettingsAPI{t: t, orgStatus: http.StatusForbidden}
+		client := api.client()
+
+		_, status, err := ProjectSettingsOps{}.Read(context.Background(), client, newOrganizationProjectSettingsModel())
+		require.Error(t, err)
+		assert.Equal(t, http.StatusForbidden, int(status))
+		assert.Equal(t, []string{"GET " + orgProject}, api.calls)
+	})
 }
