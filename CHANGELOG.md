@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.4
+
+### Fixes
+
+- **`posthog_error_tracking_assignment_rule`:** Manage automatic assignment of matching Error Tracking issues to a user or role.
+
+- **`posthog_error_tracking_grouping_rule`:** Manage custom grouping rule filters in Terraform. Import existing rules by project ID and rule UUID.
+
+- **`posthog_error_tracking_severity_rule`:** Manage the filters and severity for new Error Tracking issues.
+
+- **`posthog_error_tracking_suppression_rule`:** Manage custom suppression rules and sampling rates in Terraform. Import existing rules by project ID and rule UUID.
+
 ## 1.1.3
 
 ### Fixes
