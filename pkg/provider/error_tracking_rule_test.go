@@ -115,6 +115,10 @@ func (s *errorTrackingRuleServer) checkDestroy(_ *terraform.State) error {
 }
 
 func newErrorTrackingRuleServer(t *testing.T, endpoint string, extraWriteFields ...string) *errorTrackingRuleServer {
+	return newErrorTrackingRuleServerWithResponse(t, endpoint, nil, extraWriteFields...)
+}
+
+func newErrorTrackingRuleServerWithResponse(t *testing.T, endpoint string, transform func(map[string]any) map[string]any, extraWriteFields ...string) *errorTrackingRuleServer {
 	t.Helper()
 	s := &errorTrackingRuleServer{}
 	collection := "/api/projects/123/error_tracking/" + endpoint + "/"
@@ -175,7 +179,11 @@ func newErrorTrackingRuleServer(t *testing.T, endpoint string, extraWriteFields 
 			http.NotFound(w, r)
 			return
 		}
-		if err := json.NewEncoder(w).Encode(s.rule); err != nil {
+		response := s.rule
+		if transform != nil {
+			response = transform(response)
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
 			t.Errorf("encode rule response: %v", err)
 		}
 	}))
