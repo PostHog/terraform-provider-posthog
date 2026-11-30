@@ -1,0 +1,1 @@
+terraform import posthog_error_tracking_assignment_rule.billing 12345/01900000-0000-7000-8000-000000000000
