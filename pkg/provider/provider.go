@@ -152,6 +152,7 @@ func (p *PostHogProvider) Resources(_ context.Context) []func() frameworkresourc
 		posthogresource.NewDashboardLayout,
 		posthogresource.NewEarlyAccessFeature,
 		posthogresource.NewErrorTrackingGroupingRule,
+		posthogresource.NewErrorTrackingSeverityRule,
 		posthogresource.NewErrorTrackingSuppressionRule,
 		posthogresource.NewExperiment,
 		posthogresource.NewExternalDataSource,
