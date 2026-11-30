@@ -3,7 +3,11 @@ package resource
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -49,23 +53,60 @@ func errorTrackingRuleAttributes(filtersDescription string) map[string]schema.At
 type errorTrackingFilterGroupValidator struct{}
 
 func (errorTrackingFilterGroupValidator) Description(context.Context) string {
-	return "Use a JSON object with type AND or OR and a values array."
+	return "Use a JSON object with type AND or OR and a values array. Each property filter must have a non-empty key."
 }
 
 func (v errorTrackingFilterGroupValidator) MarkdownDescription(ctx context.Context) string {
 	return v.Description(ctx)
 }
 
-func (v errorTrackingFilterGroupValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
-	if !core.IsKnown(req.ConfigValue) {
-		return
+func (errorTrackingFilterGroupValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if core.IsKnown(req.ConfigValue) {
+		resp.Diagnostics.Append(validateErrorTrackingFilters(req.ConfigValue.ValueString(), req.Path)...)
 	}
-	var group struct {
-		Type   string            `json:"type"`
-		Values []json.RawMessage `json:"values"`
+}
+
+func validateErrorTrackingFilters(filters string, attrPath path.Path) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if err := validateErrorTrackingFilterEntry(json.RawMessage(filters), attrPath.String(), true); err != nil {
+		diags.AddAttributeError(attrPath, "Invalid filter group", err.Error())
 	}
-	if err := json.Unmarshal([]byte(req.ConfigValue.ValueString()), &group); err != nil ||
-		(group.Type != "AND" && group.Type != "OR") || group.Values == nil {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid filter group", v.Description(ctx))
+	return diags
+}
+
+func validateErrorTrackingFilterEntry(raw json.RawMessage, location string, root bool) error {
+	var entry map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &entry); err != nil || entry == nil {
+		return fmt.Errorf("%s must be a JSON object", location)
 	}
+
+	var kind string
+	if rawType, ok := entry["type"]; ok {
+		if err := json.Unmarshal(rawType, &kind); err != nil {
+			return fmt.Errorf("%s.type must be a string", location)
+		}
+	}
+	valuesJSON, hasValues := entry["values"]
+	if root || hasValues || kind == "AND" || kind == "OR" {
+		if kind != "AND" && kind != "OR" {
+			return fmt.Errorf("%s.type must be AND or OR", location)
+		}
+		var values []json.RawMessage
+		if err := json.Unmarshal(valuesJSON, &values); err != nil || values == nil {
+			return fmt.Errorf("%s.values must be an array", location)
+		}
+		for i, value := range values {
+			if err := validateErrorTrackingFilterEntry(value, fmt.Sprintf("%s.values[%d]", location, i), false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// PostHog can interpret a group of keyless entries as a match-all rule.
+	var key string
+	if err := json.Unmarshal(entry["key"], &key); err != nil || strings.TrimSpace(key) == "" {
+		return fmt.Errorf("%s.key must be a non-empty string", location)
+	}
+	return nil
 }

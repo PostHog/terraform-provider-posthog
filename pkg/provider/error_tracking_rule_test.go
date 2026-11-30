@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sync"
 	"testing"
 
@@ -53,7 +54,27 @@ func TestErrorTrackingSuppressionRuleLifecycle(t *testing.T) {
 	})
 }
 
+func TestErrorTrackingSuppressionRuleRejectsDeferredKeylessFilter(t *testing.T) {
+	server := newErrorTrackingRuleServer(t, "suppression_rules", "sampling_rate")
+	const malformed = `{"type":"AND","values":[{"type":"event","value":["timeout"]}]}`
+	config := errorTrackingRuleConfigWithFilters(server.URL, "posthog_error_tracking_suppression_rule", "terraform_data.filters.output", "")
+	config += fmt.Sprintf("\nresource \"terraform_data\" \"filters\" {\n  input = %q\n}\n", malformed)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: errorTrackingRuleProviders(),
+		CheckDestroy:             server.checkDestroy,
+		Steps: []resource.TestStep{{
+			Config:      config,
+			ExpectError: regexp.MustCompile(`values\[0\]\.key must be a non-empty string`),
+		}},
+	})
+}
+
 func errorTrackingRuleConfig(host, resourceType, message, extra string) string {
+	return errorTrackingRuleConfigWithFilters(host, resourceType, fmt.Sprintf("%q", errorTrackingRuleFilters(message)), extra)
+}
+
+func errorTrackingRuleConfigWithFilters(host, resourceType, filters, extra string) string {
 	return fmt.Sprintf(`
 provider "posthog" {
   host            = %q
@@ -62,14 +83,14 @@ provider "posthog" {
   organization_id = ""
 }
 resource %q "test" {
-  filters_json = %q
+  filters_json = %s
   %s
 }
-`, host, resourceType, errorTrackingRuleFilters(message), extra)
+`, host, resourceType, filters, extra)
 }
 
 func errorTrackingRuleFilters(message string) string {
-	return fmt.Sprintf(`{"type":"AND","values":[{"key":"$exception_message","operator":"exact","type":"event","value":[%q]}]}`, message)
+	return fmt.Sprintf(`{"type":"AND","values":[{"key":"$exception_values","operator":"icontains","type":"event","value":[%q]}]}`, message)
 }
 
 func errorTrackingRuleProviders() map[string]func() (tfprotov6.ProviderServer, error) {

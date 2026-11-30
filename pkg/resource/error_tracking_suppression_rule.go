@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
@@ -47,10 +48,11 @@ func (errorTrackingSuppressionRuleOps) Schema() schema.Schema {
 }
 
 func (errorTrackingSuppressionRuleOps) BuildCreateRequest(_ context.Context, plan errorTrackingSuppressionRuleModel) (httpclient.ErrorTrackingSuppressionRuleRequest, diag.Diagnostics) {
+	filters := rawFromNormalized(plan.FiltersJSON)
 	return httpclient.ErrorTrackingSuppressionRuleRequest{
-		Filters:      rawFromNormalized(plan.FiltersJSON),
+		Filters:      filters,
 		SamplingRate: plan.SamplingRate.ValueFloat64(),
-	}, nil
+	}, validateErrorTrackingFilters(string(filters), path.Root("filters_json"))
 }
 
 func (o errorTrackingSuppressionRuleOps) BuildUpdateRequest(ctx context.Context, plan, _ errorTrackingSuppressionRuleModel) (httpclient.ErrorTrackingSuppressionRuleRequest, diag.Diagnostics) {

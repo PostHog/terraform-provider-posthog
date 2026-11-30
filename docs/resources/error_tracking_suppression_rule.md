@@ -18,8 +18,8 @@ resource "posthog_error_tracking_suppression_rule" "example" {
     type = "AND"
     values = [{
       type     = "event"
-      key      = "$exception_message"
-      operator = "exact"
+      key      = "$exception_values"
+      operator = "icontains"
       value    = ["Optional demo widget timed out"]
     }]
   })
