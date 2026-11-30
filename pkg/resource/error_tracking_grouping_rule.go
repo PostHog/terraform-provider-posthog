@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/posthog/terraform-provider/pkg/httpclient"
@@ -32,7 +33,8 @@ func (errorTrackingGroupingRuleOps) Schema() schema.Schema {
 }
 
 func (errorTrackingGroupingRuleOps) BuildCreateRequest(_ context.Context, plan errorTrackingRuleModel) (httpclient.ErrorTrackingGroupingRuleRequest, diag.Diagnostics) {
-	return httpclient.ErrorTrackingGroupingRuleRequest{Filters: rawFromNormalized(plan.FiltersJSON)}, nil
+	filters := rawFromNormalized(plan.FiltersJSON)
+	return httpclient.ErrorTrackingGroupingRuleRequest{Filters: filters}, validateErrorTrackingFilters(string(filters), path.Root("filters_json"))
 }
 
 func (o errorTrackingGroupingRuleOps) BuildUpdateRequest(ctx context.Context, plan, _ errorTrackingRuleModel) (httpclient.ErrorTrackingGroupingRuleRequest, diag.Diagnostics) {

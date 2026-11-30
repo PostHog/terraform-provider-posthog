@@ -18,7 +18,7 @@ resource "posthog_error_tracking_grouping_rule" "example" {
     type = "AND"
     values = [{
       type     = "event"
-      key      = "$exception_message"
+      key      = "$exception_values"
       operator = "icontains"
       value    = ["Demo catalog request failed"]
     }]
