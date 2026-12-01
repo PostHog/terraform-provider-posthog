@@ -155,3 +155,26 @@ func TestRateLimitError(t *testing.T) {
 		})
 	}
 }
+
+func TestDoRequest_ManagedReadSkipMarksOnlyGets(t *testing.T) {
+	headers := map[string]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers[r.Method] = r.Header.Get(ManagedReadHeader)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	client := NewDefaultClient(server.URL, "key", "test", WithNoRetry())
+
+	_, _, err := client.doRequest(context.Background(), http.MethodGet, "/plain/", nil)
+	require.NoError(t, err)
+	assert.Empty(t, headers[http.MethodGet], "a GET without the context flag must not carry the header")
+
+	ctx := WithManagedReadSkip(context.Background())
+	_, _, err = client.doRequest(ctx, http.MethodGet, "/skipped/", nil)
+	require.NoError(t, err)
+	assert.Equal(t, ManagedReadSkip, headers[http.MethodGet])
+
+	_, _, err = client.doRequest(ctx, http.MethodPatch, "/write/", map[string]any{})
+	require.NoError(t, err)
+	assert.Empty(t, headers[http.MethodPatch], "writes always mark the object, so they never carry the header")
+}

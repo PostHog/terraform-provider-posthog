@@ -116,6 +116,9 @@ func (c *PosthogClient) doRequest(ctx context.Context, method, path string, body
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.apiKey))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", fmt.Sprintf("posthog/terraform-provider; version: %s", c.version))
+	if method == http.MethodGet && managedReadSkip(ctx) {
+		req.Header.Set(ManagedReadHeader, ManagedReadSkip)
+	}
 
 	tflog.Debug(ctx, "sending http request", map[string]any{"method": method, "url": url})
 
