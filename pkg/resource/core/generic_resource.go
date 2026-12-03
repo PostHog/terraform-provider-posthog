@@ -58,6 +58,20 @@ type ResourceStateMover interface {
 	StateMovers() []resource.StateMover
 }
 
+// ManagedReadMarker is an optional interface for resources whose reads PostHog uses to mark the
+// object as managed by Terraform (alerts). GenericResource then sends
+// httpclient.ManagedReadHeader on the reads that belong to an import, so a planned import that is
+// never applied does not mark the object.
+type ManagedReadMarker interface {
+	MarksManagedOnRead()
+}
+
+// unconfirmedImportKey is the private state key ImportState sets for a ManagedReadMarker. The Read
+// that follows the import in the same run sees it, skips the mark, and clears it. Terraform saves
+// the private state Read returns, so the key must not outlive that Read: a later read would also
+// skip the mark.
+const unconfirmedImportKey = "unconfirmed_import"
+
 // GenericResource implements resource.Resource using the provided operations.
 type GenericResource[TFModel Identifiable, APIRequest, APIResponse any] struct {
 	client       httpclient.PosthogClient
@@ -202,8 +216,24 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) Read(
 		"id": state.GetID(),
 	})
 
+	readCtx := ctx
+	if r.marksManagedOnRead() {
+		unconfirmed, diags := req.Private.GetKey(ctx, unconfirmedImportKey)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if unconfirmed != nil {
+			readCtx = httpclient.WithManagedReadSkip(ctx)
+			resp.Diagnostics.Append(resp.Private.SetKey(ctx, unconfirmedImportKey, nil)...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+		}
+	}
+
 	r.initializeScope(&state)
-	response, statusCode, err := r.ops.Read(ctx, r.client, state)
+	response, statusCode, err := r.ops.Read(readCtx, r.client, state)
 	if err != nil {
 		if statusCode == http.StatusNotFound && holdsLegacyOrganizationID(&state) {
 			r.addLegacyOrganizationNotFoundError(&resp.Diagnostics, state)
@@ -383,7 +413,16 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) ImportState(
 		return
 	}
 
-	response, _, err := r.ops.Read(ctx, r.client, state)
+	readCtx := ctx
+	if r.marksManagedOnRead() {
+		readCtx = httpclient.WithManagedReadSkip(ctx)
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, unconfirmedImportKey, []byte("true"))...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
+	response, _, err := r.ops.Read(readCtx, r.client, state)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			fmt.Sprintf("Error reading %s during import", r.ops.ResourceName()),
@@ -408,6 +447,11 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) MoveState(ctx contex
 		return nil
 	}
 	return mover.StateMovers()
+}
+
+func (r *GenericResource[TFModel, APIRequest, APIResponse]) marksManagedOnRead() bool {
+	_, ok := any(r.ops).(ManagedReadMarker)
+	return ok
 }
 
 func (r *GenericResource[TFModel, APIRequest, APIResponse]) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {

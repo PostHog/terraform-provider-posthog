@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.1.5
+
+### Fixes
+
+- **`posthog_alert`, `posthog_logs_alert`:** Importing an alert no longer marks it as managed by Terraform in PostHog until the import is applied. The reads an import makes send `X-PostHog-Managed-Read: skip`, so running `terraform plan` with an `import` block and never applying it leaves the alert as it was. The first refresh after the import is applied marks it as usual.
+
+## 1.1.4
+
+### Fixes
+
+- **`posthog_error_tracking_assignment_rule`:** Manage automatic assignment of matching Error Tracking issues to a user or role.
+
+- **`posthog_error_tracking_grouping_rule`:** Manage custom grouping rule filters in Terraform. Import existing rules by project ID and rule UUID.
+
+- **`posthog_error_tracking_severity_rule`:** Manage the filters and severity for new Error Tracking issues.
+
+- **`posthog_error_tracking_suppression_rule`:** Manage custom suppression rules and sampling rates in Terraform. Import existing rules by project ID and rule UUID.
+
+## 1.1.3
+
+### Fixes
+
+- **`posthog_action`:** `steps_json` is now compared by content, so key order, whitespace, escaping and number formatting (`2.0` and `2`) no longer fail the apply with "Provider produced inconsistent result after apply". Before, only JSON formatted like `jsonencode` output worked; a heredoc, a file, or Pulumi Python's `json.dumps` did not. An action that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first.
+    - JSON that doesn't parse, including `""`, is now rejected by `terraform validate` and `terraform plan` instead of failing during the apply. To clear the steps, set `steps_json = jsonencode([])`.
+
+## 1.1.2
+
+### Fixes
+
+- **`posthog_insight_variable`:** `values_json` and `default_value_json` are now compared by content, so whitespace, escaping and number formatting (`2.0` and `2`) no longer fail the apply with "Provider produced inconsistent result after apply". Before, only JSON formatted like `jsonencode` output worked; a heredoc, a file, or Pulumi Python's `json.dumps` did not. A variable that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first.
+    - JSON that doesn't parse, including `""`, is now rejected by `terraform validate` and `terraform plan` instead of failing during the apply. To clear a value, remove the attribute.
+
+## 1.1.1
+
+### Fixes
+
+- **`posthog_hog_function`:** Creating a function from a template without `description` no longer fails with "Provider produced inconsistent result after apply"; the function gets the template's description. A function that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first. ([#206](https://github.com/PostHog/terraform-provider-posthog/issues/206))
+    - Leaving out `description` now keeps the description in PostHog. Removing it from the configuration used to clear it, and a description edited in PostHog used to show as a change. To clear it, set `description = ""`. An omitted description shows as `(known after apply)` on updates.
+    - Creating a function from a template with `description = ""` still fails, because PostHog fills in the template's description. Create it without `description`, then set `""`. Replacing such a function fails the same way; run `terraform untaint <address>` and apply again to recover.
+
+## 1.1.0
+
+### Features
+
+- **`posthog_project_settings`:** New `events_retention_months` attribute sets how many months of events a project keeps, overriding the organization's period.
+    - Only organization admins can change it. A shorter period permanently deletes older events at PostHog's next monthly cleanup, so a plan that may shorten it shows a warning, including the first apply and a period only known at apply.
+    - Terraform only sends the period when it differs from PostHog's value. Removing the attribute leaves the period as it is; to return a project to the organization's period, clear it in PostHog's project settings.
+    - Every refresh of `posthog_project_settings` now also reads the period from PostHog's events retention endpoint. PostHog versions without that endpoint read it as null, and setting it there fails before any write.
+    - PostHog checks the period when it's set (it currently accepts `1`, `3`, `12`, `24`, `36`, `60` and `84`), so a period PostHog adds later works without a provider update.
+    - If someone changes the period in PostHog after a plan is made, applying that plan stops before any write and asks for a new plan, so it never deletes events the plan didn't warn about.
+
 ## 1.0.32
 
 ### Fixes
