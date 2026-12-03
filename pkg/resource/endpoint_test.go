@@ -201,7 +201,7 @@ func TestEndpointMapResponseToModel(t *testing.T) {
 			config:    core.NewNormalizedJSONNull(),
 			materials: &httpclient.EndpointMaterialization{Enabled: util.BoolPtr(false)},
 			wantQuery: configuredQuery,
-			wantOver: types.MapNull(types.StringType),
+			wantOver:  types.MapNull(types.StringType),
 		},
 		"is_materialized follows materialization.enabled, not whether the first run finished": {
 			config:    core.NewNormalizedJSONValue(configuredQuery),
