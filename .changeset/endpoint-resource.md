@@ -1,5 +1,5 @@
 ---
-"terraform-provider-posthog": minor
+"terraform-provider-posthog": patch
 ---
 
 **`posthog_endpoint`:** New resource that manages PostHog endpoints, which turn a HogQL or insight query into a named, versioned API route.
