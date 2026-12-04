@@ -212,3 +212,47 @@ func TestUpdateEnvironmentSerializesZeroValues(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, int(status))
 }
+
+// testSettingsOrganizationID is a UUID, so the client uses it without a lookup.
+const testSettingsOrganizationID = "00000000-0000-4000-8000-000000000123"
+
+func TestProjectSettingsUseTheOrganizationProjectsRoute(t *testing.T) {
+	want := "/api/organizations/" + testSettingsOrganizationID + "/projects/" + testEnvironmentID + "/"
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPatch {
+			var body map[string]any
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			assert.Equal(t, map[string]any{"anonymize_ips": true}, body)
+		}
+		writeJSONResponse(t, w, Environment{ID: 123, AnonymizeIps: util.BoolPtr(true)})
+	}))
+	defer server.Close()
+	client := newTestPosthogClient(server)
+
+	got, status, err := client.GetProjectSettings(context.Background(), testSettingsOrganizationID, testEnvironmentID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, int(status))
+	require.NotNil(t, got.AnonymizeIps)
+
+	updated, _, err := client.UpdateProjectSettings(context.Background(), testSettingsOrganizationID, testEnvironmentID,
+		EnvironmentSettingsRequest{AnonymizeIps: util.BoolPtr(true)})
+	require.NoError(t, err)
+	require.NotNil(t, updated.AnonymizeIps)
+
+	assert.Equal(t, []string{"GET " + want, "PATCH " + want}, calls)
+}
+
+func TestProjectSettingsRejectTheCurrentOrganizationAlias(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+	}))
+	defer server.Close()
+	client := newTestPosthogClient(server)
+
+	_, _, err := client.GetProjectSettings(context.Background(), CurrentOrganizationAlias, testEnvironmentID)
+	require.ErrorIs(t, err, ErrCurrentOrganizationAlias)
+	_, _, err = client.UpdateProjectSettings(context.Background(), CurrentOrganizationAlias, testEnvironmentID, EnvironmentSettingsRequest{})
+	require.ErrorIs(t, err, ErrCurrentOrganizationAlias)
+}

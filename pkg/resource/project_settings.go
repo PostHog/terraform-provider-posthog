@@ -55,6 +55,7 @@ type projectSettingsResponse struct {
 // This is a singleton per project - there is only one set of settings per project.
 type ProjectSettingsModel struct {
 	core.BaseProjectID
+	core.BaseOrganizationID
 	// ID is the project/environment ID since there is only one settings object per project.
 	ID                         types.String `tfsdk:"id"`
 	HeatmapsOptIn              types.Bool   `tfsdk:"heatmaps_opt_in"`
@@ -106,7 +107,7 @@ func (o ProjectSettingsOps) Schema() schema.Schema {
 	return schema.Schema{
 		MarkdownDescription: `Manages environment-level settings for a PostHog project (environment).
 
-These settings live on the PostHog environment object (` + "`/api/environments/{id}/`" + `), which is distinct from the organization-scoped ` + "`posthog_project`" + ` resource. Each setting is optional - omitted attributes are left at whatever value PostHog currently has, and PostHog's server-side default is read back into state. Updates send only configured settings. When a plan changes settings, omitted attributes become unknown, show as ` + "`(known after apply)`" + `, and refresh from PostHog after the update. References to omitted attributes can also be unknown until apply.
+These settings live on the PostHog environment object, which is distinct from the organization-scoped ` + "`posthog_project`" + ` resource. With an organization (` + "`organization_id`" + ` here or on the provider), they are read and written through that organization's projects endpoint (` + "`/api/organizations/{organization_id}/projects/{id}/`" + `), so a personal API key scoped to that organization works whichever organization its user last opened in PostHog. Without one, or when the project is not in that organization, they use ` + "`/api/environments/{id}/`" + `, where PostHog takes the organization from the one the user last opened. Each setting is optional - omitted attributes are left at whatever value PostHog currently has, and PostHog's server-side default is read back into state. Updates send only configured settings. When a plan changes settings, omitted attributes become unknown, show as ` + "`(known after apply)`" + `, and refresh from PostHog after the update. References to omitted attributes can also be unknown until apply.
 
 ~> **Singleton:** There is only one settings object per project. This resource is a singleton - creating multiple instances for the same project will cause conflicts.
 
@@ -125,7 +126,8 @@ These settings live on the PostHog environment object (` + "`/api/environments/{
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
-			"project_id": core.ProjectIDSchemaAttribute(),
+			"project_id":      core.ProjectIDSchemaAttribute(),
+			"organization_id": core.OrganizationIDSchemaAttribute(),
 			"heatmaps_opt_in": schema.BoolAttribute{
 				Optional:            true,
 				Computed:            true,
@@ -528,7 +530,7 @@ func (o ProjectSettingsOps) Create(ctx context.Context, client httpclient.Postho
 }
 
 func (o ProjectSettingsOps) Read(ctx context.Context, client httpclient.PosthogClient, model ProjectSettingsModel) (projectSettingsResponse, httpclient.HTTPStatusCode, error) {
-	env, status, err := client.GetEnvironment(ctx, model.GetEffectiveProjectID())
+	env, status, err := getSettings(ctx, client, model)
 	if err != nil {
 		return projectSettingsResponse{}, status, err
 	}
@@ -561,7 +563,7 @@ func (o ProjectSettingsOps) Update(ctx context.Context, client httpclient.Postho
 			"events_retention_months is %s in PostHog, but this plan was made when it was %s. Run terraform plan again, with refresh enabled, to review the change",
 			describeRetention(months), describeRetention(from))
 	}
-	env, status, err := client.UpdateEnvironment(ctx, projectID, req.EnvironmentSettingsRequest)
+	env, status, err := updateSettings(ctx, client, model, req.EnvironmentSettingsRequest)
 	if err != nil {
 		return projectSettingsResponse{}, status, err
 	}
@@ -580,6 +582,48 @@ func (o ProjectSettingsOps) Update(ctx context.Context, client httpclient.Postho
 		months = util.PtrToInt64(updated.ProjectRetentionMonths)
 	}
 	return projectSettingsResponse{Environment: env, EventsRetentionMonths: months}, status, nil
+}
+
+// getSettings reads the settings through the organization's projects route when
+// the model has an organization, and through /api/environments/{id}/ otherwise.
+// PostHog takes the organization of that root route from the one the user last
+// opened in the app, so a key scoped to another organization gets a 403 there.
+// A 404 from the organization's route means the project is in another
+// organization; the root route still finds it, as it did before.
+func getSettings(ctx context.Context, client httpclient.PosthogClient, model ProjectSettingsModel) (httpclient.Environment, httpclient.HTTPStatusCode, error) {
+	projectID := model.GetEffectiveProjectID()
+	orgID := model.GetEffectiveOrganizationID()
+	if orgID == "" {
+		return client.GetEnvironment(ctx, projectID)
+	}
+	env, status, err := client.GetProjectSettings(ctx, orgID, projectID)
+	if status != http.StatusNotFound {
+		return env, status, err
+	}
+	logOrganizationRouteMiss(ctx, orgID, projectID)
+	return client.GetEnvironment(ctx, projectID)
+}
+
+// updateSettings writes the settings by the same routes as getSettings.
+func updateSettings(ctx context.Context, client httpclient.PosthogClient, model ProjectSettingsModel, req httpclient.EnvironmentSettingsRequest) (httpclient.Environment, httpclient.HTTPStatusCode, error) {
+	projectID := model.GetEffectiveProjectID()
+	orgID := model.GetEffectiveOrganizationID()
+	if orgID == "" {
+		return client.UpdateEnvironment(ctx, projectID, req)
+	}
+	env, status, err := client.UpdateProjectSettings(ctx, orgID, projectID, req)
+	if status != http.StatusNotFound {
+		return env, status, err
+	}
+	logOrganizationRouteMiss(ctx, orgID, projectID)
+	return client.UpdateEnvironment(ctx, projectID, req)
+}
+
+func logOrganizationRouteMiss(ctx context.Context, orgID, projectID string) {
+	tflog.Debug(ctx, "project not found in the organization; using /api/environments/{id}/", map[string]any{
+		"organization_id": orgID,
+		"project_id":      projectID,
+	})
 }
 
 // describeRetention names a project's events retention period for messages.
