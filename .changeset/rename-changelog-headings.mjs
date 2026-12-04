@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const headings = {
   '### Major Changes': '### Breaking changes',
   '### Minor Changes': '### Features',
-  '### Patch Changes': '### Fixes',
+  '### Patch Changes': '### Changes',
 };
 
 const path = new URL('../CHANGELOG.md', import.meta.url);

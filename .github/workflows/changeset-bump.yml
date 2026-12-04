@@ -1,0 +1,31 @@
+# Fails a pull request whose changeset bumps the minor or major version, unless
+# a maintainer adds the `allow-minor-or-major-release` label. See
+# "Changesets" in README.md.
+name: Changeset bump level
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check changeset bump level
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check changeset bump level
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          ALLOW_LABEL: the `allow-minor-or-major-release` label
+          BUMP_ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'allow-minor-or-major-release') }}
+        run: .github/scripts/check-changeset-bump.sh "$BASE_REF"

@@ -145,11 +145,13 @@ You can also write the file by hand, as `.changeset/<any-name>.md`:
 **`posthog_insight`:** What changed, and what a user has to do about it.
 ```
 
-Pick the bump level for the change. It also picks the `CHANGELOG.md` section the entry goes under:
+Use `patch` for every change, including new resources, data sources and attributes. Releases only bump the patch number, so configurations pinned to the current minor version, such as `~> 1.1.0`, keep getting every release. The [Changeset bump level](.github/workflows/changeset-bump.yml) check fails a pull request whose changeset uses `minor` or `major`. When a release has to bump the minor or major version, a maintainer adds the `allow-minor-or-major-release` label to the pull request.
 
-- `patch`: bug fixes and other changes users notice, under "Fixes"
-- `minor`: new resources, data sources or attributes, under "Features"
-- `major`: breaking changes, under "Breaking changes"
+The bump level also picks the `CHANGELOG.md` section the entry goes under:
+
+- `patch`: under "Changes"
+- `minor`: under "Features"
+- `major`: under "Breaking changes"
 
 A breaking change is `major`, so configurations that pin `~> 1.0` do not pick it up unannounced. 1.0.31 was a one-off exception: it removed `organization_id = "@current"` in a patch, because that only affected a handful of organizations.
 
