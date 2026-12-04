@@ -153,6 +153,7 @@ func (p *PostHogProvider) Resources(_ context.Context) []func() frameworkresourc
 		posthogresource.NewEarlyAccessFeature,
 		posthogresource.NewErrorTrackingAssignmentRule,
 		posthogresource.NewErrorTrackingGroupingRule,
+		posthogresource.NewErrorTrackingIssueTagRule,
 		posthogresource.NewErrorTrackingSeverityRule,
 		posthogresource.NewErrorTrackingSuppressionRule,
 		posthogresource.NewExperiment,
