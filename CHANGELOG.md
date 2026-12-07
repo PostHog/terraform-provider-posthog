@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.1.7
+
+### Fixes
+
+- **`posthog_survey`:** `questions_json`, `conditions_json`, `appearance_json`, `translations_json`, `form_content_json` and `response_sampling_daily_limits_json` are now compared by content, so key order, whitespace, escaping and number formatting (`2.0` and `2`) no longer fail the apply with "Provider produced inconsistent result after apply". Before, only JSON formatted like `jsonencode` output worked; a heredoc, a file, or Pulumi Python's `json.dumps` did not. A survey that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first.
+    - JSON that doesn't parse, including `""`, is now rejected by `terraform validate` and `terraform plan` instead of failing during the apply.
+
+## 1.1.6
+
+### Fixes
+
+- **`posthog_error_tracking_issue_tag_rule`:** Manage the filters, label, and description of an Error Tracking issue tag rule.
+
+## 1.1.5
+
+### Fixes
+
+- **`posthog_alert`, `posthog_logs_alert`:** Importing an alert no longer marks it as managed by Terraform in PostHog until the import is applied. The reads an import makes send `X-PostHog-Managed-Read: skip`, so running `terraform plan` with an `import` block and never applying it leaves the alert as it was. The first refresh after the import is applied marks it as usual.
+
+## 1.1.4
+
+### Fixes
+
+- **`posthog_error_tracking_assignment_rule`:** Manage automatic assignment of matching Error Tracking issues to a user or role.
+
+- **`posthog_error_tracking_grouping_rule`:** Manage custom grouping rule filters in Terraform. Import existing rules by project ID and rule UUID.
+
+- **`posthog_error_tracking_severity_rule`:** Manage the filters and severity for new Error Tracking issues.
+
+- **`posthog_error_tracking_suppression_rule`:** Manage custom suppression rules and sampling rates in Terraform. Import existing rules by project ID and rule UUID.
+
+## 1.1.3
+
+### Fixes
+
+- **`posthog_action`:** `steps_json` is now compared by content, so key order, whitespace, escaping and number formatting (`2.0` and `2`) no longer fail the apply with "Provider produced inconsistent result after apply". Before, only JSON formatted like `jsonencode` output worked; a heredoc, a file, or Pulumi Python's `json.dumps` did not. An action that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first.
+    - JSON that doesn't parse, including `""`, is now rejected by `terraform validate` and `terraform plan` instead of failing during the apply. To clear the steps, set `steps_json = jsonencode([])`.
+
+## 1.1.2
+
+### Fixes
+
+- **`posthog_insight_variable`:** `values_json` and `default_value_json` are now compared by content, so whitespace, escaping and number formatting (`2.0` and `2`) no longer fail the apply with "Provider produced inconsistent result after apply". Before, only JSON formatted like `jsonencode` output worked; a heredoc, a file, or Pulumi Python's `json.dumps` did not. A variable that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first.
+    - JSON that doesn't parse, including `""`, is now rejected by `terraform validate` and `terraform plan` instead of failing during the apply. To clear a value, remove the attribute.
+
 ## 1.1.1
 
 ### Fixes

@@ -570,6 +570,10 @@ func (o AlertOps) Create(ctx context.Context, client httpclient.PosthogClient, m
 	return client.CreateAlert(ctx, model.GetEffectiveProjectID(), req)
 }
 
+// MarksManagedOnRead implements core.ManagedReadMarker: PostHog marks an alert as managed by
+// Terraform when the provider reads it.
+func (o AlertOps) MarksManagedOnRead() {}
+
 func (o AlertOps) Read(ctx context.Context, client httpclient.PosthogClient, model AlertResourceTFModel) (httpclient.Alert, httpclient.HTTPStatusCode, error) {
 	return client.GetAlert(ctx, model.GetEffectiveProjectID(), model.GetID())
 }
