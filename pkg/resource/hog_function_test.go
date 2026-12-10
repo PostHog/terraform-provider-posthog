@@ -689,6 +689,36 @@ func TestStripServerFields(t *testing.T) {
 				},
 			},
 		},
+		"map with bytecode_contract field": {
+			input: map[string]interface{}{
+				"events":            []interface{}{"$pageview"},
+				"bytecode_contract": "3e27c521a9196793",
+			},
+			expected: map[string]interface{}{
+				"events": []interface{}{"$pageview"},
+			},
+		},
+		"map with bytecode_error field": {
+			input: map[string]interface{}{
+				"events":         []interface{}{"$pageview"},
+				"bytecode_error": "compile failed",
+			},
+			expected: map[string]interface{}{
+				"events": []interface{}{"$pageview"},
+			},
+		},
+		"filters object with compiled server fields": {
+			input: map[string]interface{}{
+				"events":            []interface{}{map[string]interface{}{"id": "$pageview", "type": "events"}},
+				"bytecode":          []interface{}{"_H", 1, 32},
+				"bytecode_contract": "3e27c521a9196793",
+				"bytecode_error":    nil,
+				"order":             0,
+			},
+			expected: map[string]interface{}{
+				"events": []interface{}{map[string]interface{}{"id": "$pageview", "type": "events"}},
+			},
+		},
 		"empty map": {
 			input:    map[string]interface{}{},
 			expected: map[string]interface{}{},
@@ -705,6 +735,40 @@ func TestStripServerFields(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestMapResponseToModel_StripsCompiledFilterFields(t *testing.T) {
+	ctx := context.Background()
+	ops := HogFunctionOps{}
+	filters := map[string]interface{}{
+		"events": []interface{}{
+			map[string]interface{}{"id": "$pageview", "type": "events"},
+		},
+		"bytecode":          []interface{}{"_H", float64(1), float64(32)},
+		"bytecode_contract": "3e27c521a9196793",
+		"bytecode_error":    "compile failed",
+		"order":             float64(0),
+	}
+	want := `{"events":[{"id":"$pageview","type":"events"}]}`
+
+	t.Run("stale state keeps the server fields until they are stripped", func(t *testing.T) {
+		// A previous read stored the compiled fields. They are in both the
+		// prior state and the API response, so filtering to configured keys
+		// keeps them unless StripFields removes them first.
+		model := &HogFunctionResourceTFModel{
+			FiltersJSON: core.NewNormalizedJSONValue(`{"bytecode_contract":"old","bytecode_error":"old","events":[{"id":"$pageview","type":"events"}]}`),
+		}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Filters: filters}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.JSONEq(t, want, model.FiltersJSON.ValueString())
+	})
+
+	t.Run("import stores filters without compiled server fields", func(t *testing.T) {
+		model := &HogFunctionResourceTFModel{FiltersJSON: core.NewNormalizedJSONNull()}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Filters: filters}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.JSONEq(t, want, model.FiltersJSON.ValueString())
+	})
 }
 
 func TestHogFunctionDescription(t *testing.T) {

@@ -21,8 +21,10 @@ import (
 // hogFunctionServerFields are fields the server generates on hog-function
 // responses and should be stripped to avoid spurious diffs.
 var hogFunctionServerFields = map[string]struct{}{
-	"bytecode": {},
-	"order":    {},
+	"bytecode":          {},
+	"bytecode_contract": {},
+	"bytecode_error":    {},
+	"order":             {},
 }
 
 func NewHogFunction() resource.Resource {
@@ -342,7 +344,7 @@ func (o HogFunctionOps) MapResponseToModel(ctx context.Context, resp httpclient.
 	}
 
 	// Always populate inputs_json and sensitive_inputs_json from API for import support
-	// Strip server-computed fields (bytecode, order) from each input
+	// Strip server-computed fields (bytecode, bytecode_contract, bytecode_error, order) from each input
 	if len(resp.Inputs) > 0 {
 		// inputs_json: filter to only keys the user specified in inputs_json
 		if !model.InputsJSON.IsNull() {
