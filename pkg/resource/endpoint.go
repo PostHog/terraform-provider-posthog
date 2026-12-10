@@ -223,9 +223,10 @@ func (o EndpointOps) BuildCreateRequest(ctx context.Context, model EndpointResou
 }
 
 // BuildUpdateRequest sends only what changed, so the request matches the plan.
-// bucket_overrides is the exception: PostHog re-enables the materialization on
-// every update of a materialized endpoint and stores the overrides from that
-// request, so leaving them out clears them.
+// The exceptions are the two fields PostHog rewrites when they are left out:
+// bucket_overrides and optional_breakdown_properties. PostHog re-enables the
+// materialization on every update of a materialized endpoint and stores the
+// overrides from that request, so leaving them out clears them.
 func (o EndpointOps) BuildUpdateRequest(ctx context.Context, plan, state EndpointResourceTFModel) (httpclient.EndpointRequest, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	req := httpclient.EndpointRequest{}
@@ -268,7 +269,11 @@ func (o EndpointOps) BuildUpdateRequest(ctx context.Context, plan, state Endpoin
 		}
 		req.Tags = &tags
 	}
-	if !plan.OptionalBreakdownProperties.IsUnknown() && !plan.OptionalBreakdownProperties.Equal(state.OptionalBreakdownProperties) {
+	// A new version keeps only the optional breakdowns its query still has, so a
+	// changed query resends the list. PostHog then rejects a property the new
+	// query dropped, instead of removing it without saying so.
+	resendsProperties := queryChanged && len(plan.OptionalBreakdownProperties.Elements()) > 0
+	if !plan.OptionalBreakdownProperties.IsUnknown() && (resendsProperties || !plan.OptionalBreakdownProperties.Equal(state.OptionalBreakdownProperties)) {
 		properties := []string{}
 		if !plan.OptionalBreakdownProperties.IsNull() {
 			properties, d = core.ExtractTags(ctx, plan.OptionalBreakdownProperties)

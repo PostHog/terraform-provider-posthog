@@ -184,6 +184,20 @@ func TestEndpointBuildUpdateRequest_SendsOnlyWhatChangedWithoutBucketOverrides(t
 	assert.Equal(t, httpclient.EndpointRequest{Description: util.StringPtr("Signups per hour")}, req)
 }
 
+// PostHog keeps only the optional breakdowns a new version's query still has.
+func TestEndpointBuildUpdateRequest_ChangedQueryResendsOptionalBreakdownProperties(t *testing.T) {
+	state := endpointState(t)
+	state.OptionalBreakdownProperties = stringSet(t, "$browser")
+	plan := state
+	plan.QueryJSON = core.NewNormalizedJSONValue(`{"kind":"HogQLQuery","query":"SELECT 1"}`)
+
+	req, diags := EndpointOps{}.BuildUpdateRequest(context.Background(), plan, state)
+
+	require.False(t, diags.HasError(), "unexpected diagnostics: %v", diags)
+	require.NotNil(t, req.OptionalBreakdownProperties)
+	assert.Equal(t, []string{"$browser"}, *req.OptionalBreakdownProperties)
+}
+
 func TestEndpointMapResponseToModel(t *testing.T) {
 	variableID := "0196f8c0-0000-0000-0000-00000000a001"
 	configuredQuery := `{"kind":"HogQLQuery","query":"SELECT {variables.event_name}","variables":{"` + variableID +

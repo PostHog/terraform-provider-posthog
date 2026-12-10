@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -281,6 +282,51 @@ func TestEndpoint_InsightQuery(t *testing.T) {
 	})
 }
 
+// TestEndpoint_OptionalBreakdownProperties changes the query of an endpoint that
+// has optional breakdowns. PostHog drops an optional breakdown the new query no
+// longer has, so the apply must either keep the configured list or fail with
+// PostHog's error.
+func TestEndpoint_OptionalBreakdownProperties(t *testing.T) {
+	skipIfNotAcceptance(t)
+
+	rName := endpointTestName()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEndpointDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccEndpointBreakdown(rName, "day", "$browser", "$browser"),
+				Check:  resource.TestCheckTypeSetElemAttr("posthog_endpoint.test", "optional_breakdown_properties.*", "$browser"),
+			},
+			{
+				Config:   testAccEndpointBreakdown(rName, "day", "$browser", "$browser"),
+				PlanOnly: true,
+			},
+			{
+				Config: testAccEndpointBreakdown(rName, "week", "$browser", "$browser"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "current_version", "2"),
+					resource.TestCheckTypeSetElemAttr("posthog_endpoint.test", "optional_breakdown_properties.*", "$browser"),
+				),
+			},
+			{
+				Config: testAccEndpointBreakdown(rName, "week", "$os", "$os"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "current_version", "3"),
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "optional_breakdown_properties.#", "1"),
+					resource.TestCheckTypeSetElemAttr("posthog_endpoint.test", "optional_breakdown_properties.*", "$os"),
+				),
+			},
+			{
+				Config:      testAccEndpointBreakdown(rName, "week", "$browser", "$os"),
+				ExpectError: regexp.MustCompile(`Unknown breakdown\s+property`),
+			},
+		},
+	})
+}
+
 // TestEndpoint_Materialization turns materialization on with bucket overrides,
 // removes the overrides, then turns materialization off. is_materialized must
 // read true straight after the apply, before the first run has finished.
@@ -481,6 +527,25 @@ resource "posthog_endpoint" "test" {
   })
 }
 `, name, interval)
+}
+
+// testAccEndpointBreakdown is a trends endpoint broken down by one event
+// property, with one optional breakdown property.
+func testAccEndpointBreakdown(name, interval, breakdown, optional string) string {
+	return fmt.Sprintf(`
+provider "posthog" {}
+
+resource "posthog_endpoint" "test" {
+  name                          = %[1]q
+  optional_breakdown_properties = [%[4]q]
+  query_json = jsonencode({
+    kind            = "TrendsQuery"
+    series          = [{ kind = "EventsNode", event = "$pageview", math = "total" }]
+    interval        = %[2]q
+    breakdownFilter = { breakdowns = [{ property = %[3]q, type = "event" }] }
+  })
+}
+`, name, interval, breakdown, optional)
 }
 
 func testAccEndpointMaterialized(name string, materialized bool, overrides string) string {
