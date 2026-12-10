@@ -253,6 +253,34 @@ func TestEndpoint_UndeclaredVariable(t *testing.T) {
 	})
 }
 
+// TestEndpoint_InsightQuery pins that an endpoint can run an insight query, and
+// that the defaults PostHog adds to the stored query do not show as drift.
+func TestEndpoint_InsightQuery(t *testing.T) {
+	skipIfNotAcceptance(t)
+
+	rName := endpointTestName()
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEndpointDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccEndpointTrends(rName, "day"),
+				Check:  resource.TestCheckResourceAttr("posthog_endpoint.test", "current_version", "1"),
+			},
+			{
+				Config:   testAccEndpointTrends(rName, "day"),
+				PlanOnly: true,
+			},
+			{
+				Config: testAccEndpointTrends(rName, "week"),
+				Check:  resource.TestCheckResourceAttr("posthog_endpoint.test", "current_version", "2"),
+			},
+		},
+	})
+}
+
 // TestEndpoint_Materialization turns materialization on with bucket overrides,
 // removes the overrides, then turns materialization off. is_materialized must
 // read true straight after the apply, before the first run has finished.
@@ -296,6 +324,66 @@ func TestEndpoint_Materialization(t *testing.T) {
 			{
 				Config: testAccEndpointMaterialized(rName, false, ""),
 				Check:  resource.TestCheckResourceAttr("posthog_endpoint.test", "is_materialized", "false"),
+			},
+		},
+	})
+}
+
+// TestEndpoint_MaterializedUpdates changes a materialized endpoint without
+// touching its materialization. A description change must keep the bucket
+// overrides, and deactivating the endpoint must turn materialization off even
+// though the configuration no longer mentions it.
+func TestEndpoint_MaterializedUpdates(t *testing.T) {
+	skipIfNotAcceptance(t)
+
+	rName := endpointTestName()
+	materialized := func(description string) string {
+		return testAccEndpointWithAttributes(rName, fmt.Sprintf(`
+  description      = %q
+  is_materialized  = true
+  bucket_overrides = { day = "hour" }`, description))
+	}
+	deactivated := testAccEndpointWithAttributes(rName, `
+  is_active = false`)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: func(s *terraform.State) error {
+			if err := testAccCheckEndpointDestroy(s); err != nil {
+				return err
+			}
+			return testAccCheckInsightVariableDestroy(s)
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: materialized("before"),
+				Check:  resource.TestCheckResourceAttr("posthog_endpoint.test", "bucket_overrides.day", "hour"),
+			},
+			{
+				Config: materialized("after"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "description", "after"),
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "is_materialized", "true"),
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "bucket_overrides.day", "hour"),
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "current_version", "1"),
+				),
+			},
+			{
+				Config:   materialized("after"),
+				PlanOnly: true,
+			},
+			{
+				Config: deactivated,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "is_active", "false"),
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "is_materialized", "false"),
+					resource.TestCheckNoResourceAttr("posthog_endpoint.test", "bucket_overrides.%"),
+				),
+			},
+			{
+				Config:   deactivated,
+				PlanOnly: true,
 			},
 		},
 	})
@@ -379,6 +467,22 @@ resource "posthog_endpoint" "test" {
 `, name)
 }
 
+func testAccEndpointTrends(name, interval string) string {
+	return fmt.Sprintf(`
+provider "posthog" {}
+
+resource "posthog_endpoint" "test" {
+  name = %[1]q
+  query_json = jsonencode({
+    kind      = "TrendsQuery"
+    series    = [{ kind = "EventsNode", event = "$pageview", math = "total" }]
+    dateRange = { date_from = "-30d" }
+    interval  = %[2]q
+  })
+}
+`, name, interval)
+}
+
 func testAccEndpointMaterialized(name string, materialized bool, overrides string) string {
 	overridesLine := ""
 	if overrides != "" {
@@ -403,4 +507,27 @@ resource "posthog_endpoint" "test" {
   })
 }
 `, name, materialized, overridesLine)
+}
+
+// testAccEndpointWithAttributes is an endpoint over a query PostHog can
+// materialize, with the given attribute lines added.
+func testAccEndpointWithAttributes(name, attributes string) string {
+	return fmt.Sprintf(`
+provider "posthog" {}
+
+resource "posthog_insight_variable" "since" {
+  name               = "%[1]s since"
+  type               = "String"
+  default_value_json = jsonencode("2026-01-01")
+}
+
+resource "posthog_endpoint" "test" {
+  name = %[1]q
+  %[2]s
+  query_json = jsonencode({
+    kind  = "HogQLQuery"
+    query = "SELECT toStartOfDay(timestamp) AS day, count() AS c FROM events WHERE timestamp >= {variables.${posthog_insight_variable.since.code_name}} GROUP BY day"
+  })
+}
+`, name, attributes)
 }

@@ -71,10 +71,24 @@ func TestEndpointBuildUpdateRequest(t *testing.T) {
 		change func(t *testing.T, plan *EndpointResourceTFModel)
 		check  func(t *testing.T, req httpclient.EndpointRequest)
 	}{
-		"an unchanged plan sends nothing, so PostHog neither versions nor re-materializes": {
-			change: func(t *testing.T, plan *EndpointResourceTFModel) {},
+		"a changed description on a materialized endpoint resends its bucket overrides, which PostHog would otherwise clear": {
+			change: func(t *testing.T, plan *EndpointResourceTFModel) {
+				plan.Description = types.StringValue("Signups per hour")
+			},
 			check: func(t *testing.T, req httpclient.EndpointRequest) {
-				assert.Equal(t, httpclient.EndpointRequest{}, req)
+				overrides := map[string]string{"timestamp": "hour"}
+				assert.Equal(t, httpclient.EndpointRequest{
+					Description:     util.StringPtr("Signups per hour"),
+					BucketOverrides: &overrides,
+				}, req)
+			},
+		},
+		"bucket overrides are not resent when materialization is turned off": {
+			change: func(t *testing.T, plan *EndpointResourceTFModel) {
+				plan.IsMaterialized = types.BoolValue(false)
+			},
+			check: func(t *testing.T, req httpclient.EndpointRequest) {
+				assert.Equal(t, httpclient.EndpointRequest{IsMaterialized: util.BoolPtr(false)}, req)
 			},
 		},
 		"a query that differs only in formatting is not sent": {
@@ -156,6 +170,18 @@ func TestEndpointBuildUpdateRequest(t *testing.T) {
 			tc.check(t, req)
 		})
 	}
+}
+
+func TestEndpointBuildUpdateRequest_SendsOnlyWhatChangedWithoutBucketOverrides(t *testing.T) {
+	state := endpointState(t)
+	state.BucketOverrides = types.MapNull(types.StringType)
+	plan := state
+	plan.Description = types.StringValue("Signups per hour")
+
+	req, diags := EndpointOps{}.BuildUpdateRequest(context.Background(), plan, state)
+
+	require.False(t, diags.HasError(), "unexpected diagnostics: %v", diags)
+	assert.Equal(t, httpclient.EndpointRequest{Description: util.StringPtr("Signups per hour")}, req)
 }
 
 func TestEndpointMapResponseToModel(t *testing.T) {

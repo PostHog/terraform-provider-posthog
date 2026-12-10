@@ -222,10 +222,10 @@ func (o EndpointOps) BuildCreateRequest(ctx context.Context, model EndpointResou
 	return req, diags
 }
 
-// BuildUpdateRequest sends only what changed. Resending is_materialized or
-// data_freshness_seconds on a materialized endpoint makes PostHog re-enable its
-// materialization, and resending a query it has already stored would be a no-op
-// at best.
+// BuildUpdateRequest sends only what changed, so the request matches the plan.
+// bucket_overrides is the exception: PostHog re-enables the materialization on
+// every update of a materialized endpoint and stores the overrides from that
+// request, so leaving them out clears them.
 func (o EndpointOps) BuildUpdateRequest(ctx context.Context, plan, state EndpointResourceTFModel) (httpclient.EndpointRequest, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	req := httpclient.EndpointRequest{}
@@ -251,7 +251,8 @@ func (o EndpointOps) BuildUpdateRequest(ctx context.Context, plan, state Endpoin
 	if core.IsKnown(plan.IsMaterialized) && !plan.IsMaterialized.Equal(state.IsMaterialized) {
 		req.IsMaterialized = util.BoolPtr(plan.IsMaterialized.ValueBool())
 	}
-	if !plan.BucketOverrides.IsUnknown() && !plan.BucketOverrides.Equal(state.BucketOverrides) {
+	keepsOverrides := plan.IsMaterialized.ValueBool() && len(plan.BucketOverrides.Elements()) > 0
+	if !plan.BucketOverrides.IsUnknown() && (keepsOverrides || !plan.BucketOverrides.Equal(state.BucketOverrides)) {
 		overrides := map[string]string{}
 		if !plan.BucketOverrides.IsNull() {
 			overrides, d = endpointBucketOverrides(ctx, plan.BucketOverrides)
@@ -358,15 +359,17 @@ func (o EndpointOps) ModifyResourcePlan(ctx context.Context, req resource.Modify
 		return
 	}
 
+	// Deactivating an endpoint turns off its materialization, so a carried-over
+	// is_materialized = true would not survive the apply. This comes before the
+	// validation, which would otherwise reject the carried-over value.
+	if config.IsMaterialized.IsNull() && core.IsKnown(plan.IsActive) && !plan.IsActive.ValueBool() {
+		plan.IsMaterialized = types.BoolValue(false)
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("is_materialized"), plan.IsMaterialized)...)
+	}
+
 	resp.Diagnostics.Append(validateEndpointPlan(plan, config)...)
 	if resp.Diagnostics.HasError() {
 		return
-	}
-
-	// Deactivating an endpoint turns off its materialization, so a carried-over
-	// is_materialized = true would not survive the apply.
-	if config.IsMaterialized.IsNull() && core.IsKnown(plan.IsActive) && !plan.IsActive.ValueBool() {
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("is_materialized"), types.BoolValue(false))...)
 	}
 
 	if req.State.Raw.IsNull() {
