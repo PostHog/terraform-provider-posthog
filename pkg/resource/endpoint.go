@@ -299,7 +299,13 @@ func (o EndpointOps) MapResponseToModel(ctx context.Context, resp httpclient.End
 
 	model.ID = types.StringValue(resp.Name)
 	model.Name = types.StringValue(resp.Name)
-	model.Description = core.PtrToStringNullIfEmptyTrimmed(resp.Description)
+	// PostHog returns an empty description for an endpoint that has none, so it
+	// reads as null unless the configuration set description = "".
+	description := core.PtrToStringNullIfEmptyTrimmed(resp.Description)
+	configuredEmpty := core.IsKnown(model.Description) && model.Description.ValueString() == ""
+	if !description.IsNull() || !configuredEmpty {
+		model.Description = description
+	}
 	model.DataFreshnessSeconds = types.Int64PointerValue(resp.DataFreshnessSeconds)
 	model.IsActive = core.PtrToBool(resp.IsActive)
 	model.CurrentVersion = types.Int64PointerValue(resp.CurrentVersion)
@@ -367,8 +373,14 @@ func (o EndpointOps) ModifyResourcePlan(ctx context.Context, req resource.Modify
 	// Deactivating an endpoint turns off its materialization, so a carried-over
 	// is_materialized = true would not survive the apply. This comes before the
 	// validation, which would otherwise reject the carried-over value.
-	if config.IsMaterialized.IsNull() && core.IsKnown(plan.IsActive) && !plan.IsActive.ValueBool() {
-		plan.IsMaterialized = types.BoolValue(false)
+	// While is_active is not known until apply, neither is is_materialized.
+	if config.IsMaterialized.IsNull() && !plan.IsActive.IsNull() {
+		switch {
+		case plan.IsActive.IsUnknown():
+			plan.IsMaterialized = types.BoolUnknown()
+		case !plan.IsActive.ValueBool():
+			plan.IsMaterialized = types.BoolValue(false)
+		}
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("is_materialized"), plan.IsMaterialized)...)
 	}
 
@@ -458,7 +470,50 @@ func endpointQueryForState(apiQuery map[string]interface{}, userQueryJSON string
 		query, _ := dropJSONNulls(apiQuery).(map[string]interface{})
 		return marshalJSON(dropFilledVariableValues(query))
 	}
-	return normalizeQueryForState(apiQuery, userQueryJSON)
+	var userQuery map[string]interface{}
+	if err := json.Unmarshal([]byte(userQueryJSON), &userQuery); err != nil {
+		return "", fmt.Errorf("query_json in state is not a JSON object: %w", err)
+	}
+	return marshalJSON(keepConfiguredQueryVersions(userQuery, filterToOnlyIncludeUserFields(userQuery, apiQuery)))
+}
+
+// keepConfiguredQueryVersions puts back every schema `version` the
+// configuration sets. PostHog upgrades a query to its latest schema version
+// when it stores it, so the stored number can be higher than the configured
+// one. The PostHog UI adds these numbers to the queries it shows, so a query
+// copied from there carries them.
+func keepConfiguredQueryVersions(configured, stored interface{}) interface{} {
+	switch configuredValue := configured.(type) {
+	case map[string]interface{}:
+		storedMap, ok := stored.(map[string]interface{})
+		if !ok {
+			return stored
+		}
+		for key, value := range configuredValue {
+			if _, exists := storedMap[key]; !exists {
+				continue
+			}
+			if key == "version" {
+				storedMap[key] = value
+				continue
+			}
+			storedMap[key] = keepConfiguredQueryVersions(value, storedMap[key])
+		}
+		return storedMap
+	case []interface{}:
+		storedList, ok := stored.([]interface{})
+		if !ok {
+			return stored
+		}
+		for i := range storedList {
+			if i < len(configuredValue) {
+				storedList[i] = keepConfiguredQueryVersions(configuredValue[i], storedList[i])
+			}
+		}
+		return storedList
+	default:
+		return stored
+	}
 }
 
 // endpointFilledVariableFields are the fields PostHog adds to each entry of a

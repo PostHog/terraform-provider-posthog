@@ -327,6 +327,93 @@ func TestEndpoint_OptionalBreakdownProperties(t *testing.T) {
 	})
 }
 
+// TestEndpoint_EmptyDescriptionAndQueryVersion pins two values that read back
+// differently from what was configured. PostHog returns an empty description
+// for an endpoint without one, and it upgrades a query's schema version, which
+// the PostHog UI adds to the queries it shows.
+func TestEndpoint_EmptyDescriptionAndQueryVersion(t *testing.T) {
+	skipIfNotAcceptance(t)
+
+	rName := endpointTestName()
+	config := fmt.Sprintf(`
+provider "posthog" {}
+
+resource "posthog_endpoint" "test" {
+  name        = %[1]q
+  description = ""
+  query_json = jsonencode({
+    kind    = "TrendsQuery"
+    version = 2
+    series  = [{ kind = "EventsNode", event = "$pageview", math = "total", version = 1 }]
+  })
+}
+`, rName)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckEndpointDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check:  resource.TestCheckResourceAttr("posthog_endpoint.test", "description", ""),
+			},
+			{
+				Config:   config,
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+// TestEndpoint_ActivationKnownAfterApply deactivates a materialized endpoint
+// through a value Terraform only knows during apply. The plan cannot tell
+// whether materialization survives, so it must not promise that it does.
+func TestEndpoint_ActivationKnownAfterApply(t *testing.T) {
+	skipIfNotAcceptance(t)
+
+	rName := endpointTestName()
+	config := func(active bool, attributes string) string {
+		return fmt.Sprintf(`
+resource "terraform_data" "active" {
+  input = %[1]t
+}
+`, active) + testAccEndpointWithAttributes(rName, "is_active = terraform_data.active.output\n"+attributes)
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: func(s *terraform.State) error {
+			if err := testAccCheckEndpointDestroy(s); err != nil {
+				return err
+			}
+			return testAccCheckInsightVariableDestroy(s)
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: config(true, "is_materialized = true"),
+				Check:  resource.TestCheckResourceAttr("posthog_endpoint.test", "is_materialized", "true"),
+			},
+			{
+				Config: config(true, ""),
+				Check:  resource.TestCheckResourceAttr("posthog_endpoint.test", "is_materialized", "true"),
+			},
+			{
+				Config: config(false, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "is_active", "false"),
+					resource.TestCheckResourceAttr("posthog_endpoint.test", "is_materialized", "false"),
+				),
+			},
+			{
+				Config:   config(false, ""),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
 // TestEndpoint_Materialization turns materialization on with bucket overrides,
 // removes the overrides, then turns materialization off. is_materialized must
 // read true straight after the apply, before the first run has finished.

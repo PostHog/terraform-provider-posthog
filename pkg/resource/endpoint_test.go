@@ -321,6 +321,49 @@ func TestEndpointMapResponseToModel(t *testing.T) {
 	}
 }
 
+// The PostHog UI stamps a schema version on the queries it shows, so a query
+// copied from there carries one. PostHog upgrades the query when it stores it.
+func TestEndpointMapResponseToModel_KeepsAConfiguredQueryVersion(t *testing.T) {
+	configured := `{"kind":"TrendsQuery","version":2,"series":[{"kind":"EventsNode","event":"$pageview","version":1}]}`
+	model := EndpointResourceTFModel{QueryJSON: core.NewNormalizedJSONValue(configured)}
+	resp := httpclient.Endpoint{Name: "daily-signups", Query: map[string]interface{}{
+		"kind":               "TrendsQuery",
+		"version":            float64(4),
+		"filterTestAccounts": false,
+		"series":             []interface{}{map[string]interface{}{"kind": "EventsNode", "event": "$pageview", "version": float64(1), "math": nil}},
+	}}
+
+	diags := EndpointOps{}.MapResponseToModel(context.Background(), resp, &model)
+
+	require.False(t, diags.HasError(), "unexpected diagnostics: %v", diags)
+	assert.JSONEq(t, configured, model.QueryJSON.ValueString())
+}
+
+func TestEndpointMapResponseToModel_Description(t *testing.T) {
+	tests := map[string]struct {
+		current types.String
+		server  string
+		want    types.String
+	}{
+		"a configured empty description stays empty":  {types.StringValue(""), "", types.StringValue("")},
+		"no description reads as null":                {types.StringNull(), "", types.StringNull()},
+		"an import without a description is null":     {types.StringUnknown(), "", types.StringNull()},
+		"a description set in PostHog shows as drift": {types.StringValue(""), "Signups", types.StringValue("Signups")},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			model := EndpointResourceTFModel{QueryJSON: core.NewNormalizedJSONValue(testEndpointQuery), Description: tc.current}
+			resp := httpclient.Endpoint{Name: "daily-signups", Description: util.StringPtr(tc.server), Query: map[string]interface{}{"kind": "HogQLQuery", "query": "SELECT count() FROM events"}}
+
+			diags := EndpointOps{}.MapResponseToModel(context.Background(), resp, &model)
+
+			require.False(t, diags.HasError(), "unexpected diagnostics: %v", diags)
+			assert.Equal(t, tc.want, model.Description)
+		})
+	}
+}
+
 func TestEndpointMapResponseToModel_FailsWhenMaterializationOfANewVersionFailed(t *testing.T) {
 	model := endpointState(t)
 	resp := httpclient.Endpoint{
