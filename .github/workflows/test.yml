@@ -46,9 +46,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Exact releases rather than 1.13.* and 1.14.*, so CI does not pick up a new
+        # Terraform release while HashiCorp rotates its release-signing credentials
+        # after security bulletin HCSEC-2026-64 (December 2026). Return to the
+        # wildcards once HashiCorp confirms the rotation is complete.
         terraform:
-          - '1.13.*'
-          - '1.14.*'
+          - '1.13.5'
+          - '1.14.9'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

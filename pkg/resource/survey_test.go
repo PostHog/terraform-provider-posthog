@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -53,6 +54,93 @@ func TestSurveyResourceMetadataAndSchema(t *testing.T) {
 	linkedInsightAttr, ok := resourceSchema.Attributes["linked_insight_id"].(schema.Int64Attribute)
 	require.True(t, ok)
 	assert.Contains(t, linkedInsightAttr.MarkdownDescription, "write-only")
+}
+
+func TestSurveyJSON_ComparedByContent(t *testing.T) {
+	attributes := SurveyOps{}.Schema().Attributes
+	for _, name := range []string{
+		"questions_json",
+		"conditions_json",
+		"appearance_json",
+		"response_sampling_daily_limits_json",
+		"translations_json",
+		"form_content_json",
+	} {
+		assert.Equal(t, core.NormalizedJSONType{}, attributes[name].GetType(), name)
+	}
+}
+
+// conditions_json, appearance_json, response_sampling_daily_limits_json,
+// translations_json and form_content_json are all mapped the same way, so
+// conditions_json stands in for the five.
+func TestSurveyMapResponseToModel_OptionalJSON(t *testing.T) {
+	configured := core.NewNormalizedJSONValue("{\n  \"url\": \"https://example.com\"\n}\n")
+	tests := map[string]struct {
+		before core.NormalizedJSON
+		api    any
+		after  core.NormalizedJSON
+	}{
+		"unset":                      {core.NewNormalizedJSONNull(), nil, core.NewNormalizedJSONNull()},
+		"unset, value in PostHog":    {core.NewNormalizedJSONNull(), map[string]any{"url": "a"}, core.NewNormalizedJSONValue(`{"url":"a"}`)},
+		"gone in PostHog":            {configured, nil, core.NewNormalizedJSONNull()},
+		"changed in PostHog":         {configured, map[string]any{"url": "a"}, core.NewNormalizedJSONValue(`{"url":"a"}`)},
+		"field added by PostHog":     {configured, map[string]any{"url": "https://example.com", "actions": nil}, core.NewNormalizedJSONValue(`{"url":"https://example.com"}`)},
+		"field removed in PostHog":   {configured, map[string]any{}, core.NewNormalizedJSONValue(`{}`)},
+		"JSON string from PostHog":   {core.NewNormalizedJSONValue("\"[1]\"\n"), "[1]", core.NewNormalizedJSONValue(`"[1]"`)},
+		"JSON string on import":      {core.NewNormalizedJSONNull(), "[1]", core.NewNormalizedJSONValue(`"[1]"`)},
+		"different type from config": {configured, "[1]", core.NewNormalizedJSONValue(`"[1]"`)},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			model := SurveyTFModel{ConditionsJSON: tt.before}
+			diags := SurveyOps{}.MapResponseToModel(context.Background(), httpclient.Survey{Conditions: tt.api}, &model)
+			require.False(t, diags.HasError(), diags.Errors())
+			assert.Equal(t, tt.after, model.ConditionsJSON)
+		})
+	}
+}
+
+// State keeps the configured text only when it equals what PostHog returns, so every
+// attribute must map back to the same content however its JSON is formatted.
+func TestSurveyJSON_FormattedConfigRoundTrips(t *testing.T) {
+	formatted := func(compact string) core.NormalizedJSON {
+		var out bytes.Buffer
+		require.NoError(t, json.Indent(&out, []byte(compact), "", "  "))
+		return core.NewNormalizedJSONValue(out.String() + "\n")
+	}
+	plan := SurveyTFModel{
+		Name:                        types.StringValue(testSurveyName),
+		Type:                        types.StringValue(testSurveyType),
+		QuestionsJSON:               formatted(`[{"type":"open","question":"Q&A","id":"set-in-config"}]`),
+		ConditionsJSON:              formatted(`{"url":"https://example.com/?a=1&b=2","selector":"div > p"}`),
+		AppearanceJSON:              formatted(`{"thankYouMessageHeader":"<b>Thanks</b>","backgroundColor":"#eeeded"}`),
+		ResponseSamplingDailyLimits: formatted(`"[{\"daily_response_limit\": 10}]"`),
+		TranslationsJSON:            formatted(`{"fr":{"thankYouMessageHeader":"\u00e0 bient\u00f4t","name":"Bonjour"}}`),
+		FormContentJSON:             formatted(`{"type":"doc","content":[{"type":"paragraph","attrs":null}]}`),
+	}
+
+	req, diags := SurveyOps{}.BuildCreateRequest(context.Background(), plan)
+	require.False(t, diags.HasError(), diags.Errors())
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+
+	state := plan
+	diags = SurveyOps{}.MapResponseToModel(context.Background(), decodeAPIResponse[httpclient.Survey](t, string(body)), &state)
+	require.False(t, diags.HasError(), diags.Errors())
+
+	for name, values := range map[string][2]core.NormalizedJSON{
+		"questions_json":                      {plan.QuestionsJSON, state.QuestionsJSON},
+		"conditions_json":                     {plan.ConditionsJSON, state.ConditionsJSON},
+		"appearance_json":                     {plan.AppearanceJSON, state.AppearanceJSON},
+		"response_sampling_daily_limits_json": {plan.ResponseSamplingDailyLimits, state.ResponseSamplingDailyLimits},
+		"translations_json":                   {plan.TranslationsJSON, state.TranslationsJSON},
+		"form_content_json":                   {plan.FormContentJSON, state.FormContentJSON},
+	} {
+		equal, diags := values[0].StringSemanticEquals(context.Background(), values[1])
+		require.False(t, diags.HasError(), diags.Errors())
+		assert.True(t, equal, "%s: config %s must equal state %s", name, values[0].ValueString(), values[1].ValueString())
+	}
 }
 
 // PostHog assigns an id to every question sent without one, so API responses
@@ -129,39 +217,149 @@ func TestNormalizeSurveyQuestionsForState(t *testing.T) {
 	}
 }
 
-func TestSurveyBuildRequestPreservesWriteOnlyFilters(t *testing.T) {
-	ops := SurveyOps{}
+func TestSurveyBuildRequest_Targeting(t *testing.T) {
+	const filtersJSON = `{"groups":[{"properties":[],"rollout_percentage":50}]}`
+	filters := map[string]any{"groups": []any{map[string]any{"properties": []any{}, "rollout_percentage": float64(50)}}}
+	surveyFlag := types.StringValue(`{"id":11,"key":"survey-targeting-afc3bbeb1f"}`)
+	userFlag := types.StringValue(`{"id":11,"key":"beta-users"}`)
+	none, id, otherID := types.Int64Null(), types.Int64Value(11), types.Int64Value(12)
+	configured, empty := types.StringValue(filtersJSON), types.StringValue(`{ }`)
 
-	plan := SurveyTFModel{
-		Name:          types.StringValue(testSurveyName),
-		Type:          types.StringValue(testSurveyType),
-		QuestionsJSON: types.StringValue(testSurveyQuestionJSON),
-	}
-	state := SurveyTFModel{
-		TargetingFlagFiltersJSON: types.StringValue(`{"groups":[{"properties":[{"key":"email","operator":"icontains","type":"person","value":"@example.com"}],"rollout_percentage":100}]}`),
+	tests := map[string]struct {
+		planID       types.Int64
+		planFilters  types.String
+		stateID      types.Int64
+		stateFilters types.String
+		stateFlag    types.String
+		wantFilters  any
+		wantRemove   bool
+		wantError    string
+	}{
+		"never set":                       {none, types.StringNull(), none, types.StringNull(), types.StringNull(), nil, false, ""},
+		"filters added":                   {none, configured, none, types.StringNull(), types.StringNull(), filters, false, ""},
+		"filters kept":                    {none, configured, none, configured, surveyFlag, filters, false, ""},
+		"filters removed":                 {none, types.StringNull(), none, configured, surveyFlag, nil, true, ""},
+		"filters added after import":      {none, configured, id, types.StringNull(), surveyFlag, filters, false, ""},
+		"state written by an old version": {none, configured, id, configured, surveyFlag, filters, false, ""},
+		"flag removed":                    {none, types.StringNull(), id, types.StringNull(), userFlag, nil, true, ""},
+		"flag and filters":                {id, configured, id, configured, userFlag, filters, false, ""},
+		"filters removed, flag kept":      {id, types.StringNull(), id, configured, userFlag, nil, false, ""},
+		"filters emptied":                 {none, empty, none, configured, surveyFlag, nil, true, ""},
+		"empty filters added":             {none, empty, none, types.StringNull(), types.StringNull(), nil, false, ""},
+		"empty filters with a flag":       {id, empty, id, empty, userFlag, nil, false, ""},
+		"flag replaced with another flag": {otherID, types.StringNull(), id, types.StringNull(), userFlag, nil, false, ""},
+		"another flag and empty filters":  {otherID, empty, id, empty, userFlag, nil, false, ""},
+		"empty filters, flag added":       {none, empty, id, empty, surveyFlag, nil, true, ""},
+		"flag replaced with filters":      {none, configured, id, types.StringNull(), userFlag, nil, false, "feature flag 11"},
+		"another flag and filters":        {otherID, configured, id, types.StringNull(), userFlag, nil, false, "feature flag 11"},
+		"filters are not JSON":            {none, types.StringValue(""), none, configured, surveyFlag, nil, false, "JSON"},
 	}
 
-	req, diags := ops.buildRequest(context.Background(), plan, state)
-	require.False(t, diags.HasError())
-	require.NotNil(t, req.TargetingFlagFilters)
-	assert.Equal(t,
-		map[string]interface{}{
-			"groups": []interface{}{
-				map[string]interface{}{
-					"properties": []interface{}{
-						map[string]interface{}{
-							"key":      "email",
-							"operator": "icontains",
-							"type":     "person",
-							"value":    "@example.com",
-						},
-					},
-					"rollout_percentage": float64(100),
-				},
-			},
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			questions := core.NewNormalizedJSONValue(testSurveyQuestionJSON)
+			plan := SurveyTFModel{QuestionsJSON: questions, TargetingFlagID: tt.planID, TargetingFlagFiltersJSON: tt.planFilters}
+			state := SurveyTFModel{QuestionsJSON: questions, TargetingFlagID: tt.stateID, TargetingFlagFiltersJSON: tt.stateFilters, TargetingFlagJSON: tt.stateFlag}
+
+			req, diags := SurveyOps{}.BuildUpdateRequest(context.Background(), plan, state)
+
+			if tt.wantError != "" {
+				require.True(t, diags.HasError())
+				assert.Contains(t, diags.Errors()[0].Detail(), tt.wantError)
+			} else {
+				require.False(t, diags.HasError(), diags.Errors())
+			}
+			assert.Equal(t, tt.wantFilters, req.TargetingFlagFilters)
+			assert.Equal(t, tt.wantRemove, req.RemoveTargetingFlag != nil)
+		})
+	}
+}
+
+func TestSurveyMapResponseToModel_Targeting(t *testing.T) {
+	flag := map[string]any{"id": float64(11), "key": "survey-targeting-afc3bbeb1f"}
+	userFlag := map[string]any{"id": float64(11), "key": "beta-users"}
+	none, id := types.Int64Null(), types.Int64Value(11)
+	noFilters, configured, empty := types.StringNull(), types.StringValue(`{"groups":[]}`), types.StringValue(`{ }`)
+
+	tests := map[string]struct {
+		beforeID      types.Int64
+		beforeFilters types.String
+		flag          map[string]any
+		afterID       types.Int64
+		afterFilters  types.String
+	}{
+		"import or flag added in PostHog":   {none, noFilters, flag, id, noFilters},
+		"configured flag":                   {id, noFilters, flag, id, noFilters},
+		"configured flag gone in PostHog":   {id, noFilters, nil, none, noFilters},
+		"filters":                           {none, configured, flag, none, configured},
+		"filters with a configured flag":    {id, configured, flag, id, configured},
+		"filters, flag gone in PostHog":     {none, configured, nil, none, noFilters},
+		"filters, flag swapped in PostHog":  {none, configured, userFlag, id, configured},
+		"empty filters, which make no flag": {none, empty, nil, none, empty},
+		"empty filters, flag added":         {none, empty, flag, id, empty},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			model := SurveyTFModel{TargetingFlagID: tt.beforeID, TargetingFlagFiltersJSON: tt.beforeFilters}
+			diags := SurveyOps{}.MapResponseToModel(context.Background(), httpclient.Survey{TargetingFlag: tt.flag}, &model)
+			require.False(t, diags.HasError(), diags.Errors())
+			assert.Equal(t, tt.afterID, model.TargetingFlagID)
+			assert.Equal(t, tt.afterFilters, model.TargetingFlagFiltersJSON)
+		})
+	}
+}
+
+// PostHog keeps the old value of a field the update leaves out, so removing an attribute
+// from the config must send null. appearance_json and response_sampling_daily_limits_json
+// are computed, so an update plans them as unknown while they are unset and sends nothing.
+func TestSurveyBuildUpdateRequest_RemovedJSON(t *testing.T) {
+	value := core.NewNormalizedJSONValue(`{"a":1}`)
+	questions := core.NewNormalizedJSONValue(testSurveyQuestionJSON)
+	requestBody := func(plan, state SurveyTFModel) map[string]any {
+		plan.QuestionsJSON, state.QuestionsJSON = questions, questions
+		req, diags := SurveyOps{}.BuildUpdateRequest(context.Background(), plan, state)
+		require.False(t, diags.HasError(), diags.Errors())
+		data, err := json.Marshal(req)
+		require.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(data, &body))
+		return body
+	}
+
+	removed := requestBody(
+		SurveyTFModel{
+			AppearanceJSON:              core.NewNormalizedJSONUnknown(),
+			ResponseSamplingDailyLimits: core.NewNormalizedJSONUnknown(),
 		},
-		req.TargetingFlagFilters,
+		SurveyTFModel{
+			ConditionsJSON:              value,
+			TranslationsJSON:            value,
+			FormContentJSON:             value,
+			AppearanceJSON:              value,
+			ResponseSamplingDailyLimits: value,
+		},
 	)
+	for _, key := range []string{"conditions", "translations", "form_content"} {
+		got, present := removed[key]
+		assert.True(t, present, key)
+		assert.Nil(t, got, key)
+	}
+	assert.NotContains(t, removed, "appearance")
+	assert.NotContains(t, removed, "response_sampling_daily_limits")
+
+	neverSet := requestBody(SurveyTFModel{}, SurveyTFModel{})
+	for _, key := range []string{"conditions", "translations", "form_content", "appearance", "response_sampling_daily_limits"} {
+		assert.NotContains(t, neverSet, key)
+	}
+}
+
+func TestSurveySchema_ComputedByPostHog(t *testing.T) {
+	attributes := SurveyOps{}.Schema().Attributes
+	for _, name := range []string{"appearance_json", "response_sampling_daily_limits_json"} {
+		assert.True(t, attributes[name].IsOptional(), name)
+		assert.True(t, attributes[name].IsComputed(), name)
+	}
 }
 
 func TestSurveyBuildRequestAllFields(t *testing.T) {
@@ -175,9 +373,9 @@ func TestSurveyBuildRequestAllFields(t *testing.T) {
 		LinkedInsightID:              types.Int64Value(12),
 		TargetingFlagID:              types.Int64Value(13),
 		TargetingFlagFiltersJSON:     types.StringValue(`{"groups":[{"rollout_percentage":100}]}`),
-		QuestionsJSON:                types.StringValue(testSurveyQuestionJSON),
-		ConditionsJSON:               types.StringValue(`{"url":"https://example.com"}`),
-		AppearanceJSON:               types.StringValue(`{"border_color":"#000000"}`),
+		QuestionsJSON:                core.NewNormalizedJSONValue(testSurveyQuestionJSON),
+		ConditionsJSON:               core.NewNormalizedJSONValue(`{"url":"https://example.com"}`),
+		AppearanceJSON:               core.NewNormalizedJSONValue(`{"border_color":"#000000"}`),
 		StartDate:                    types.StringValue(testSurveyStartDate),
 		EndDate:                      types.StringValue(testSurveyEndDate),
 		Archived:                     types.BoolValue(true),
@@ -188,12 +386,12 @@ func TestSurveyBuildRequestAllFields(t *testing.T) {
 		ResponseSamplingIntervalType: types.StringValue("week"),
 		ResponseSamplingInterval:     types.Int64Value(2),
 		ResponseSamplingLimit:        types.Int64Value(20),
-		ResponseSamplingDailyLimits:  types.StringValue(`{"monday":5}`),
+		ResponseSamplingDailyLimits:  core.NewNormalizedJSONValue(`{"monday":5}`),
 		EnablePartialResponses:       types.BoolValue(true),
 		EnableIframeEmbedding:        types.BoolValue(true),
-		TranslationsJSON:             types.StringValue(`{"fr":{"name":"Bonjour"}}`),
+		TranslationsJSON:             core.NewNormalizedJSONValue(`{"fr":{"name":"Bonjour"}}`),
 		CreateInFolder:               types.StringValue("folder-123"),
-		FormContentJSON:              types.StringValue(`{"submitButtonText":"Send"}`),
+		FormContentJSON:              core.NewNormalizedJSONValue(`{"submitButtonText":"Send"}`),
 	}
 
 	req, diags := ops.BuildCreateRequest(context.Background(), plan)
@@ -233,7 +431,7 @@ func TestSurveyBuildRequestClearsDescriptionAndTargetingFlag(t *testing.T) {
 	plan := SurveyTFModel{
 		Name:          types.StringValue(testSurveyName),
 		Type:          types.StringValue(testSurveyType),
-		QuestionsJSON: types.StringValue(testSurveyQuestionJSON),
+		QuestionsJSON: core.NewNormalizedJSONValue(testSurveyQuestionJSON),
 	}
 	state := SurveyTFModel{
 		Description:              types.StringValue("previous"),
@@ -256,8 +454,8 @@ func TestSurveyBuildRequestRejectsInvalidJSON(t *testing.T) {
 	plan := SurveyTFModel{
 		Name:           types.StringValue(testSurveyName),
 		Type:           types.StringValue(testSurveyType),
-		QuestionsJSON:  types.StringValue(testSurveyQuestionJSON),
-		ConditionsJSON: types.StringValue(`{`),
+		QuestionsJSON:  core.NewNormalizedJSONValue(testSurveyQuestionJSON),
+		ConditionsJSON: core.NewNormalizedJSONValue(`{`),
 	}
 
 	_, diags := ops.BuildCreateRequest(context.Background(), plan)
@@ -267,12 +465,12 @@ func TestSurveyBuildRequestRejectsInvalidJSON(t *testing.T) {
 func TestSurveyMapResponseToModel(t *testing.T) {
 	ops := SurveyOps{}
 	model := SurveyTFModel{
-		QuestionsJSON:               types.StringValue(testSurveyQuestionJSON),
-		ConditionsJSON:              types.StringValue(`{"url":"https://example.com"}`),
-		AppearanceJSON:              types.StringValue(`{"border_color":"#000000"}`),
-		ResponseSamplingDailyLimits: types.StringValue(`{"monday":5}`),
-		TranslationsJSON:            types.StringValue(`{"fr":{"name":"Bonjour"}}`),
-		FormContentJSON:             types.StringValue(`{"submitButtonText":"Send"}`),
+		QuestionsJSON:               core.NewNormalizedJSONValue(testSurveyQuestionJSON),
+		ConditionsJSON:              core.NewNormalizedJSONValue(`{"url":"https://example.com"}`),
+		AppearanceJSON:              core.NewNormalizedJSONValue(`{"border_color":"#000000"}`),
+		ResponseSamplingDailyLimits: core.NewNormalizedJSONValue(`{"monday":5}`),
+		TranslationsJSON:            core.NewNormalizedJSONValue(`{"fr":{"name":"Bonjour"}}`),
+		FormContentJSON:             core.NewNormalizedJSONValue(`{"submitButtonText":"Send"}`),
 		LinkedInsightID:             types.Int64Unknown(),
 		TargetingFlagFiltersJSON:    types.StringUnknown(),
 	}
@@ -390,7 +588,7 @@ func TestSurveyCRUDWrapperMethods(t *testing.T) {
 }
 
 func TestSurveyHelperFallbacks(t *testing.T) {
-	questions, diags := parseSurveyQuestions(types.StringNull())
+	questions, diags := parseSurveyQuestions(core.NewNormalizedJSONNull())
 	require.False(t, diags.HasError())
 	assert.Nil(t, questions)
 
@@ -405,24 +603,25 @@ func TestSurveyHelperFallbacks(t *testing.T) {
 	assert.Equal(t, int64(7), int64ValueFromMapOrNull(map[string]interface{}{"id": 7}).ValueInt64())
 }
 
-// TestSurveyClearNullableIntegerFields verifies that removing a nullable integer
-// attribute from config sends an explicit JSON null to the API, which PostHog
-// interprets as "clear this column." See SurveyRequest tag comments for details.
-func TestSurveyClearNullableIntegerFields(t *testing.T) {
+// TestSurveyClearNullableFields verifies that removing a nullable attribute from config
+// sends an explicit JSON null to the API, which PostHog interprets as "clear this column."
+// See SurveyRequest tag comments for details.
+func TestSurveyClearNullableFields(t *testing.T) {
 	ops := SurveyOps{}
 	plan := SurveyTFModel{
 		Name:          types.StringValue(testSurveyName),
 		Type:          types.StringValue(testSurveyType),
-		QuestionsJSON: types.StringValue(testSurveyQuestionJSON),
+		QuestionsJSON: core.NewNormalizedJSONValue(testSurveyQuestionJSON),
 	}
 	state := SurveyTFModel{
-		LinkedFlagID:             types.Int64Value(11),
-		LinkedInsightID:          types.Int64Value(12),
-		ResponsesLimit:           types.Int64Value(100),
-		IterationCount:           types.Int64Value(3),
-		IterationFrequencyDays:   types.Int64Value(7),
-		ResponseSamplingInterval: types.Int64Value(2),
-		ResponseSamplingLimit:    types.Int64Value(50),
+		LinkedFlagID:              types.Int64Value(11),
+		LinkedInsightID:           types.Int64Value(12),
+		ResponsesLimit:            types.Int64Value(100),
+		IterationCount:            types.Int64Value(3),
+		IterationFrequencyDays:    types.Int64Value(7),
+		ResponseSamplingStartDate: types.StringValue(testSurveySamplingStartDate),
+		ResponseSamplingInterval:  types.Int64Value(2),
+		ResponseSamplingLimit:     types.Int64Value(50),
 	}
 
 	req, diags := ops.BuildUpdateRequest(context.Background(), plan, state)
@@ -434,10 +633,10 @@ func TestSurveyClearNullableIntegerFields(t *testing.T) {
 	var decoded map[string]interface{}
 	require.NoError(t, json.Unmarshal(body, &decoded))
 
-	// All seven nullable integer fields must be present with a JSON null value
+	// All of these fields must be present with a JSON null value
 	// so the server actually clears them; an omitted field would leave the
 	// existing value untouched.
-	for _, key := range httpclient.SurveyNullableIntegerJSONFields {
+	for _, key := range httpclient.SurveyNullableJSONFields {
 		raw, present := decoded[key]
 		assert.True(t, present, "%s must be present in the request body", key)
 		assert.Nil(t, raw, "%s must serialize as JSON null to clear", key)

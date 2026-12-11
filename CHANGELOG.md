@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.1.10
+
+### Fixes
+
+- Provider builds, tests, and documentation generation now use Go 1.27.5 and `golang.org/x/net` v0.64.0. They fix two excessive-CPU vulnerabilities in HTTP code the provider uses for its requests to PostHog: IDNA hostname processing ([GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)) and HTTP trailer handling ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)). Building from source requires Go 1.27.5 or newer.
+
+## 1.1.9
+
+### Fixes
+
+- **`posthog_endpoint`:** New resource that manages PostHog endpoints, which turn a HogQL or insight query into a named, versioned API route.
+    - The endpoint name is its id and part of its run URL. PostHog cannot rename an endpoint, so changing `name` replaces it. Import by name: `terraform import posthog_endpoint.example <project_id>/<name>`.
+    - Changing `query_json` updates the endpoint in place, and PostHog saves the query as a new version. `current_version` shows the latest version.
+    - A query references a SQL variable as `{variables.code_name}`. PostHog looks it up by code name, and declaring it under `variables`, keyed by the `posthog_insight_variable` id, also makes Terraform create the variable first. The resource docs show an example.
+    - `is_materialized` reports whether materialization is turned on, not whether its first run has finished. A plan that materializes an inactive endpoint, or sets `bucket_overrides` without materialization, fails before any write.
+
+## 1.1.8
+
+### Fixes
+
+- **`posthog_survey`:** fixes four cases that failed the apply with "Provider produced inconsistent result after apply". A survey that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first.
+    - Leaving `appearance_json` unset works again. PostHog adds a default thank-you message to new surveys, which is now read into state. Removing `appearance_json` from a config keeps the survey's current appearance; change it to `jsonencode({})` to clear it.
+    - Removing `conditions_json`, `translations_json` or `form_content_json` now clears it in PostHog. If one of these was set in PostHog but not in your config, the plan already showed its removal, and applying that plan now succeeds in removing it.
+    - `targeting_flag_filters_json` now applies. `targeting_flag_id` stays unset, the feature flag PostHog creates is in `targeting_flag_json`, and removing the filters or setting them to `jsonencode({})` deletes that flag. If the survey loses its targeting flag in PostHog, the next plan adds the filters back. Filters are rejected when the survey targets a flag whose key does not start with `survey-targeting-`, unless `targeting_flag_id` keeps that flag, because PostHog would overwrite its filters.
+    - `response_sampling_*` attributes now apply without `response_sampling_daily_limits_json`, which PostHog calculates. Removing them clears the sampling start date too.
+
+## 1.1.7
+
+### Fixes
+
+- **`posthog_survey`:** `questions_json`, `conditions_json`, `appearance_json`, `translations_json`, `form_content_json` and `response_sampling_daily_limits_json` are now compared by content, so key order, whitespace, escaping and number formatting (`2.0` and `2`) no longer fail the apply with "Provider produced inconsistent result after apply". Before, only JSON formatted like `jsonencode` output worked; a heredoc, a file, or Pulumi Python's `json.dumps` did not. A survey that an earlier version left tainted after this error is replaced on the next apply unless you run `terraform untaint <address>` first.
+    - JSON that doesn't parse, including `""`, is now rejected by `terraform validate` and `terraform plan` instead of failing during the apply.
+
+## 1.1.6
+
+### Fixes
+
+- **`posthog_error_tracking_issue_tag_rule`:** Manage the filters, label, and description of an Error Tracking issue tag rule.
+
 ## 1.1.5
 
 ### Fixes
