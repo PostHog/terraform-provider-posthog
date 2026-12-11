@@ -731,8 +731,7 @@ func TestStripServerFields(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			// nil: nothing to compare against, as on import.
-			result := stripServerFields(tt.input, nil)
+			result := util.StripFields(tt.input, hogFunctionServerFields)
 			assert.Equal(t, tt.expected, result)
 		})
 	}

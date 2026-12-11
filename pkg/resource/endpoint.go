@@ -474,47 +474,15 @@ func endpointQueryForState(apiQuery map[string]interface{}, userQueryJSON string
 	if err := json.Unmarshal([]byte(userQueryJSON), &userQuery); err != nil {
 		return "", fmt.Errorf("query_json in state is not a JSON object: %w", err)
 	}
-	return marshalJSON(keepConfiguredQueryVersions(userQuery, filterToOnlyIncludeUserFields(userQuery, apiQuery)))
+	return marshalJSON(util.KeepConfiguredFields(userQuery, filterToOnlyIncludeUserFields(userQuery, apiQuery), endpointQueryVersionField))
 }
 
-// keepConfiguredQueryVersions puts back every schema `version` the
-// configuration sets. PostHog upgrades a query to its latest schema version
+// endpointQueryVersionField is the schema `version` key of a query and of the
+// queries nested in it. PostHog upgrades a query to its latest schema version
 // when it stores it, so the stored number can be higher than the configured
-// one. The PostHog UI adds these numbers to the queries it shows, so a query
-// copied from there carries them.
-func keepConfiguredQueryVersions(configured, stored interface{}) interface{} {
-	switch configuredValue := configured.(type) {
-	case map[string]interface{}:
-		storedMap, ok := stored.(map[string]interface{})
-		if !ok {
-			return stored
-		}
-		for key, value := range configuredValue {
-			if _, exists := storedMap[key]; !exists {
-				continue
-			}
-			if key == "version" {
-				storedMap[key] = value
-				continue
-			}
-			storedMap[key] = keepConfiguredQueryVersions(value, storedMap[key])
-		}
-		return storedMap
-	case []interface{}:
-		storedList, ok := stored.([]interface{})
-		if !ok {
-			return stored
-		}
-		for i := range storedList {
-			if i < len(configuredValue) {
-				storedList[i] = keepConfiguredQueryVersions(configuredValue[i], storedList[i])
-			}
-		}
-		return storedList
-	default:
-		return stored
-	}
-}
+// one, and state keeps the configured number. The PostHog UI adds these numbers
+// to the queries it shows, so a query copied from there carries them.
+var endpointQueryVersionField = map[string]struct{}{"version": {}}
 
 // endpointFilledVariableFields are the fields PostHog adds to each entry of a
 // HogQL query's variables from the variable's default.
