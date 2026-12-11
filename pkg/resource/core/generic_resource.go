@@ -51,6 +51,13 @@ type ResourcePlanModifier interface {
 	ModifyResourcePlan(context.Context, resource.ModifyPlanRequest, *resource.ModifyPlanResponse)
 }
 
+// ResourceStateMover is an optional interface. If the ops struct implements it, GenericResource
+// accepts `moved` blocks from the resource types its movers handle. Terraform does not configure
+// the provider before a move, so a mover cannot call the API. It works from the source state alone.
+type ResourceStateMover interface {
+	StateMovers() []resource.StateMover
+}
+
 // ManagedReadMarker is an optional interface for resources whose reads PostHog uses to mark the
 // object as managed by Terraform (alerts). GenericResource then sends
 // httpclient.ManagedReadHeader on the reads that belong to an import, so a planned import that is
@@ -77,6 +84,7 @@ var (
 	_ resource.Resource                = (*GenericResource[Identifiable, any, any])(nil)
 	_ resource.ResourceWithImportState = (*GenericResource[Identifiable, any, any])(nil)
 	_ resource.ResourceWithModifyPlan  = (*GenericResource[Identifiable, any, any])(nil)
+	_ resource.ResourceWithMoveState   = (*GenericResource[Identifiable, any, any])(nil)
 )
 
 func NewGenericResource[TFModel Identifiable, APIRequest, APIResponse any](
@@ -429,6 +437,16 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) ImportState(
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+}
+
+// MoveState returns no movers unless the ops struct implements ResourceStateMover, and Terraform
+// then refuses a `moved` block into this type as it would for a resource without MoveState.
+func (r *GenericResource[TFModel, APIRequest, APIResponse]) MoveState(ctx context.Context) []resource.StateMover {
+	mover, ok := any(r.ops).(ResourceStateMover)
+	if !ok {
+		return nil
+	}
+	return mover.StateMovers()
 }
 
 func (r *GenericResource[TFModel, APIRequest, APIResponse]) marksManagedOnRead() bool {
