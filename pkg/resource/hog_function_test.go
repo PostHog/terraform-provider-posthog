@@ -689,6 +689,36 @@ func TestStripServerFields(t *testing.T) {
 				},
 			},
 		},
+		"map with bytecode_contract field": {
+			input: map[string]interface{}{
+				"events":            []interface{}{"$pageview"},
+				"bytecode_contract": "3e27c521a9196793",
+			},
+			expected: map[string]interface{}{
+				"events": []interface{}{"$pageview"},
+			},
+		},
+		"map with bytecode_error field": {
+			input: map[string]interface{}{
+				"events":         []interface{}{"$pageview"},
+				"bytecode_error": "compile failed",
+			},
+			expected: map[string]interface{}{
+				"events": []interface{}{"$pageview"},
+			},
+		},
+		"filters object with compiled server fields": {
+			input: map[string]interface{}{
+				"events":            []interface{}{map[string]interface{}{"id": "$pageview", "type": "events"}},
+				"bytecode":          []interface{}{"_H", 1, 32},
+				"bytecode_contract": "3e27c521a9196793",
+				"bytecode_error":    nil,
+				"order":             0,
+			},
+			expected: map[string]interface{}{
+				"events": []interface{}{map[string]interface{}{"id": "$pageview", "type": "events"}},
+			},
+		},
 		"empty map": {
 			input:    map[string]interface{}{},
 			expected: map[string]interface{}{},
@@ -705,6 +735,73 @@ func TestStripServerFields(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestMapResponseToModel_StripsCompiledFilterFields(t *testing.T) {
+	ctx := context.Background()
+	ops := HogFunctionOps{}
+	filters := map[string]interface{}{
+		"events": []interface{}{
+			map[string]interface{}{"id": "$pageview", "type": "events"},
+		},
+		"bytecode":          []interface{}{"_H", float64(1), float64(32)},
+		"bytecode_contract": "3e27c521a9196793",
+		"bytecode_error":    "compile failed",
+		"order":             float64(0),
+	}
+	want := `{"events":[{"id":"$pageview","type":"events"}]}`
+
+	t.Run("a configuration that sets the server fields keeps its values", func(t *testing.T) {
+		// A configuration generated from an import made before these fields were
+		// stripped lists them. PostHog recomputes them on every save, so the state
+		// keeps the configured values rather than the server's, and the plan stays
+		// empty even when the server's values change.
+		model := &HogFunctionResourceTFModel{
+			FiltersJSON: core.NewNormalizedJSONValue(`{"bytecode_contract":"old","bytecode_error":"old","events":[{"id":"$pageview","type":"events"}]}`),
+		}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Filters: filters}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.JSONEq(t, `{"bytecode_contract":"old","bytecode_error":"old","events":[{"id":"$pageview","type":"events"}]}`, model.FiltersJSON.ValueString())
+	})
+
+	t.Run("a configured server field missing from the response is kept", func(t *testing.T) {
+		// bytecode_error is only present while compilation fails.
+		compiled := map[string]interface{}{
+			"events":            []interface{}{map[string]interface{}{"id": "$pageview", "type": "events"}},
+			"bytecode_contract": "3e27c521a9196793",
+		}
+		model := &HogFunctionResourceTFModel{
+			FiltersJSON: core.NewNormalizedJSONValue(`{"bytecode_error":"old","events":[{"id":"$pageview","type":"events"}]}`),
+		}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Filters: compiled}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.JSONEq(t, `{"bytecode_error":"old","events":[{"id":"$pageview","type":"events"}]}`, model.FiltersJSON.ValueString())
+	})
+
+	t.Run("configured inputs keep a server field they set", func(t *testing.T) {
+		inputs := map[string]interface{}{
+			"url": map[string]interface{}{
+				"value":             "https://example.com",
+				"templating":        "hog",
+				"bytecode":          []interface{}{"_H", float64(1)},
+				"bytecode_contract": "3e27c521a9196793",
+				"order":             float64(0),
+			},
+		}
+		model := &HogFunctionResourceTFModel{
+			InputsJSON: core.NewNormalizedJSONValue(`{"url":{"bytecode_contract":"old","templating":"hog","value":"https://example.com"}}`),
+		}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Inputs: inputs}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.JSONEq(t, `{"url":{"bytecode_contract":"old","templating":"hog","value":"https://example.com"}}`, model.InputsJSON.ValueString())
+	})
+
+	t.Run("import stores filters without compiled server fields", func(t *testing.T) {
+		model := &HogFunctionResourceTFModel{FiltersJSON: core.NewNormalizedJSONNull()}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Filters: filters}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.JSONEq(t, want, model.FiltersJSON.ValueString())
+	})
 }
 
 func TestHogFunctionDescription(t *testing.T) {

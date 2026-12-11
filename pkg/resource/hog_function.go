@@ -21,8 +21,10 @@ import (
 // hogFunctionServerFields are fields the server generates on hog-function
 // responses and should be stripped to avoid spurious diffs.
 var hogFunctionServerFields = map[string]struct{}{
-	"bytecode": {},
-	"order":    {},
+	"bytecode":          {},
+	"bytecode_contract": {},
+	"bytecode_error":    {},
+	"order":             {},
 }
 
 func NewHogFunction() resource.Resource {
@@ -342,7 +344,7 @@ func (o HogFunctionOps) MapResponseToModel(ctx context.Context, resp httpclient.
 	}
 
 	// Always populate inputs_json and sensitive_inputs_json from API for import support
-	// Strip server-computed fields (bytecode, order) from each input
+	// Strip server-computed fields (bytecode, bytecode_contract, bytecode_error, order) from each input
 	if len(resp.Inputs) > 0 {
 		// inputs_json: filter to only keys the user specified in inputs_json
 		if !model.InputsJSON.IsNull() {
@@ -518,12 +520,26 @@ func normalizeJSONForState(apiData interface{}, userJSON string) (string, error)
 }
 
 // normalizeJSONStripServerFields normalizes JSON by stripping server-computed fields
-// returning canonical JSON matching user's field structure.
+// returning canonical JSON matching user's field structure. Where the JSON it is
+// compared against (the planned value on create and update, the prior state on
+// read) sets one of those fields, that value is kept instead: PostHog recomputes
+// them on every save and ignores the values it is sent, so a configuration that
+// lists them, such as one written by `terraform plan -generate-config-out` with
+// an earlier provider version, would otherwise show a diff on every plan. An
+// import has nothing to compare against, so its state never holds them.
 func normalizeJSONStripServerFields(apiData interface{}, userJSON string) (string, error) {
 	if apiData == nil {
 		return "", nil
 	}
 
 	cleaned := util.StripFields(apiData, hogFunctionServerFields)
+	if trimmed := strings.TrimSpace(userJSON); trimmed != "" {
+		var userData interface{}
+		// JSON that does not parse keeps nothing here; normalizeJSONForState then
+		// falls back to the API data.
+		if err := json.Unmarshal([]byte(trimmed), &userData); err == nil {
+			cleaned = util.KeepConfiguredFields(userData, cleaned, hogFunctionServerFields)
+		}
+	}
 	return normalizeJSONForState(cleaned, userJSON)
 }

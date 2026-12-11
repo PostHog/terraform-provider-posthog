@@ -61,3 +61,74 @@ func TestParseJSONStringMap(t *testing.T) {
 		})
 	}
 }
+
+func TestKeepConfiguredFields(t *testing.T) {
+	keys := map[string]struct{}{"version": {}}
+	tests := map[string]struct {
+		configured interface{}
+		stored     interface{}
+		expected   interface{}
+	}{
+		"configured value replaces the stored one": {
+			configured: map[string]interface{}{"kind": "TrendsQuery", "version": float64(2)},
+			stored:     map[string]interface{}{"kind": "TrendsQuery", "version": float64(4)},
+			expected:   map[string]interface{}{"kind": "TrendsQuery", "version": float64(2)},
+		},
+		"configured key the server dropped is put back": {
+			configured: map[string]interface{}{"version": float64(2)},
+			stored:     map[string]interface{}{},
+			expected:   map[string]interface{}{"version": float64(2)},
+		},
+		"stored key the configuration does not set stays": {
+			configured: map[string]interface{}{"kind": "TrendsQuery"},
+			stored:     map[string]interface{}{"kind": "TrendsQuery", "version": float64(4)},
+			expected:   map[string]interface{}{"kind": "TrendsQuery", "version": float64(4)},
+		},
+		"other keys keep the stored value": {
+			configured: map[string]interface{}{"kind": "Old"},
+			stored:     map[string]interface{}{"kind": "New"},
+			expected:   map[string]interface{}{"kind": "New"},
+		},
+		"nested maps and arrays are matched by key and index": {
+			configured: map[string]interface{}{
+				"source": map[string]interface{}{"version": float64(1)},
+				"series": []interface{}{map[string]interface{}{"version": float64(1)}},
+			},
+			stored: map[string]interface{}{
+				"source": map[string]interface{}{"version": float64(3)},
+				"series": []interface{}{
+					map[string]interface{}{"version": float64(3)},
+					map[string]interface{}{"version": float64(3)},
+				},
+			},
+			expected: map[string]interface{}{
+				"source": map[string]interface{}{"version": float64(1)},
+				"series": []interface{}{
+					map[string]interface{}{"version": float64(1)},
+					map[string]interface{}{"version": float64(3)},
+				},
+			},
+		},
+		"a configured key whose parent the server dropped is not added": {
+			configured: map[string]interface{}{"source": map[string]interface{}{"version": float64(1)}},
+			stored:     map[string]interface{}{},
+			expected:   map[string]interface{}{},
+		},
+		"different types leave stored as is": {
+			configured: map[string]interface{}{"version": float64(1)},
+			stored:     []interface{}{"a"},
+			expected:   []interface{}{"a"},
+		},
+		"nothing configured leaves stored as is": {
+			configured: nil,
+			stored:     map[string]interface{}{"version": float64(4)},
+			expected:   map[string]interface{}{"version": float64(4)},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, KeepConfiguredFields(tt.configured, tt.stored, keys))
+		})
+	}
+}
