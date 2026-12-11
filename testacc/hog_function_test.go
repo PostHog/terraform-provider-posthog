@@ -256,6 +256,57 @@ func TestHogFunction_Import(t *testing.T) {
 	})
 }
 
+// TestHogFunction_ServerComputedFields covers the fields PostHog adds when it
+// compiles filters and inputs (bytecode, bytecode_contract, bytecode_error, order).
+// A configuration that lists them, such as one generated with
+// `terraform plan -generate-config-out` by an earlier provider version, keeps its
+// values and plans clean even though the server computes different ones. An
+// import stores none of them, so a configuration without them plans clean too.
+func TestHogFunction_ServerComputedFields(t *testing.T) {
+	skipIfNotAcceptance(t)
+
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckHogFunctionDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccHogFunctionWithServerFields(rName),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestMatchResourceAttr("posthog_hog_function.test", "filters_json",
+						regexp.MustCompile(`"bytecode_contract":"from-an-old-import"`)),
+					resource.TestMatchResourceAttr("posthog_hog_function.test", "inputs_json",
+						regexp.MustCompile(`"bytecode_contract":"from-an-old-import"`)),
+				),
+			},
+			{
+				Config:   testAccHogFunctionWithServerFields(rName),
+				PlanOnly: true,
+			},
+			{
+				ResourceName:            "posthog_hog_function.test",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"hog", "inputs_json", "inputs_schema_json", "filters_json"},
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					for _, attr := range []string{"filters_json", "inputs_json"} {
+						value := states[0].Attributes[attr]
+						if value == "" {
+							return fmt.Errorf("imported %s is empty", attr)
+						}
+						if strings.Contains(value, "bytecode") || strings.Contains(value, `"order"`) {
+							return fmt.Errorf("imported %s keeps a server-computed field: %s", attr, value)
+						}
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
 // TestHogFunction_ImportWithHogCode tests importing a hog function with explicit hog code.
 // This verifies that the hog attribute is properly populated during import.
 func TestHogFunction_ImportWithHogCode(t *testing.T) {
@@ -898,6 +949,34 @@ resource "posthog_hog_function" "test" {
       type = "events"
     }]
     filter_test_accounts = false
+  })
+}
+`, name)
+}
+
+func testAccHogFunctionWithServerFields(name string) string {
+	return fmt.Sprintf(`
+provider "posthog" {}
+
+resource "posthog_hog_function" "test" {
+  name        = %q
+  type        = "destination"
+  enabled     = true
+  template_id = "template-webhook"
+
+  inputs_json = jsonencode({
+    url = {
+      value             = "https://example.com/webhook"
+      templating        = "hog"
+      bytecode_contract = "from-an-old-import"
+    }
+  })
+
+  filters_json = jsonencode({
+    source               = "events"
+    events               = [{ id = "$pageview", name = "$pageview", type = "events" }]
+    filter_test_accounts = false
+    bytecode_contract    = "from-an-old-import"
   })
 }
 `, name)

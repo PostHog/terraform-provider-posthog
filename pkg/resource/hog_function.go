@@ -15,7 +15,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/posthog/terraform-provider/pkg/httpclient"
 	"github.com/posthog/terraform-provider/pkg/resource/core"
-	"github.com/posthog/terraform-provider/pkg/util"
 )
 
 // hogFunctionServerFields are fields the server generates on hog-function
@@ -526,6 +525,54 @@ func normalizeJSONStripServerFields(apiData interface{}, userJSON string) (strin
 		return "", nil
 	}
 
-	cleaned := util.StripFields(apiData, hogFunctionServerFields)
+	var userData interface{}
+	if trimmed := strings.TrimSpace(userJSON); trimmed != "" {
+		// JSON that does not parse leaves userData nil, so every server field is
+		// stripped; normalizeJSONForState then falls back to the API data.
+		_ = json.Unmarshal([]byte(trimmed), &userData)
+	}
+
+	cleaned := stripServerFields(apiData, userData)
 	return normalizeJSONForState(cleaned, userJSON)
+}
+
+// stripServerFields removes the fields in hogFunctionServerFields from the API
+// data. Where the JSON it is compared against sets one of them (the planned value
+// on create and update, the prior state on read), the value from that JSON is kept
+// instead of the server's. PostHog recomputes these fields on every save and
+// ignores the values it is sent, so a configuration that lists them, such as one
+// written by `terraform plan -generate-config-out` with an earlier provider
+// version, would otherwise show a diff on every plan. An import has nothing to
+// compare against, so its state never holds them.
+func stripServerFields(apiData, userData interface{}) interface{} {
+	switch apiVal := apiData.(type) {
+	case map[string]interface{}:
+		userMap, _ := userData.(map[string]interface{})
+		cleaned := make(map[string]interface{}, len(apiVal))
+		for key, value := range apiVal {
+			if _, isServerField := hogFunctionServerFields[key]; isServerField {
+				continue
+			}
+			cleaned[key] = stripServerFields(value, userMap[key])
+		}
+		for key := range hogFunctionServerFields {
+			if userValue, configured := userMap[key]; configured {
+				cleaned[key] = userValue
+			}
+		}
+		return cleaned
+	case []interface{}:
+		userSlice, _ := userData.([]interface{})
+		cleaned := make([]interface{}, len(apiVal))
+		for i, item := range apiVal {
+			var userItem interface{}
+			if i < len(userSlice) {
+				userItem = userSlice[i]
+			}
+			cleaned[i] = stripServerFields(item, userItem)
+		}
+		return cleaned
+	default:
+		return apiData
+	}
 }
