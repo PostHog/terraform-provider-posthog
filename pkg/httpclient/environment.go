@@ -72,3 +72,27 @@ func (c *PosthogClient) UpdateEnvironment(ctx context.Context, projectID string,
 	path := fmt.Sprintf("/api/environments/%s/", projectID)
 	return doPatch[Environment](c, ctx, path, input)
 }
+
+// GetProjectSettings reads the same settings as GetEnvironment through the
+// organization's projects route. PostHog takes the organization of a root route
+// such as /api/environments/{id}/ from the user's current organization in the
+// app, so a personal API key scoped to another organization gets a 403 there.
+// This route names the organization, so it works whichever one the user last opened.
+func (c *PosthogClient) GetProjectSettings(ctx context.Context, orgIDOrSlug, projectID string) (Environment, HTTPStatusCode, error) {
+	path, err := c.orgPath(ctx, orgIDOrSlug, "/api/organizations/%s/projects/%s/", projectID)
+	if err != nil {
+		return Environment{}, 0, err
+	}
+	return doGet[Environment](c, ctx, path)
+}
+
+// UpdateProjectSettings is UpdateEnvironment through the organization's projects
+// route; see GetProjectSettings. PostHog's project serializer accepts every
+// environment setting, so the request body is the same.
+func (c *PosthogClient) UpdateProjectSettings(ctx context.Context, orgIDOrSlug, projectID string, input EnvironmentSettingsRequest) (Environment, HTTPStatusCode, error) {
+	path, err := c.orgPath(ctx, orgIDOrSlug, "/api/organizations/%s/projects/%s/", projectID)
+	if err != nil {
+		return Environment{}, 0, err
+	}
+	return doPatch[Environment](c, ctx, path, input)
+}
