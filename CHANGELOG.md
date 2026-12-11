@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.10
+
+### Fixes
+
+- Provider builds, tests, and documentation generation now use Go 1.27.5 and `golang.org/x/net` v0.64.0. They fix two excessive-CPU vulnerabilities in HTTP code the provider uses for its requests to PostHog: IDNA hostname processing ([GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)) and HTTP trailer handling ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)). Building from source requires Go 1.27.5 or newer.
+
 ## 1.1.9
 
 ### Fixes
