@@ -77,7 +77,8 @@ resource "posthog_workflow" "checkout_nudge" {
     { from = "nudge", to = "exit_node", type = "continue" },
   ])
 
-  # Secret inputs, keyed by step id and then input name. Raise the version to send a new value.
+  # Secret inputs, keyed by step id and then input name. They are sent when the workflow
+  # is created and when the version changes.
   sensitive_inputs_wo = jsonencode({
     nudge = { signing_secret = { value = var.signing_secret } }
   })
@@ -103,8 +104,8 @@ resource "posthog_workflow" "checkout_nudge" {
 - `email_sending_rate_limit_json` (String) JSON object limiting email sends: `count`, and `period` set to `minute` or `hour`.
 - `exit_condition` (String) When a run leaves the workflow: `exit_on_conversion`, `exit_on_trigger_not_matched`, `exit_on_trigger_not_matched_or_conversion`, `exit_only_at_end`. PostHog picks `exit_on_conversion` when unset, and overrides this for triggers that run once per row or record.
 - `project_id` (String) Project ID (environment) for this resource. Overrides the provider-level project_id.
-- `sensitive_inputs_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret step inputs, as JSON shaped `{"step_id": {"input_name": {"value": ...}}}`. Write-only: it is sent to PostHog and never stored in the plan or state, which needs Terraform 1.11 or later. Change `sensitive_inputs_wo_version` to send a new value. Removing an input from here does not clear it in PostHog, and PostHog never returns secrets, so Terraform cannot detect one changed elsewhere.
-- `sensitive_inputs_wo_version` (Number) Any number. Change it when `sensitive_inputs_wo` changes, so that Terraform sends the new value.
+- `sensitive_inputs_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret step inputs, as JSON shaped `{"step_id": {"input_name": {"value": ...}}}`. Write-only: it is never stored in the plan or state, which needs Terraform 1.11 or later. It is sent when the workflow is created and when `sensitive_inputs_wo_version` changes, so change the version whenever you change this, including when you add an input. Removing an input from here does not clear it in PostHog, and PostHog never returns secrets, so Terraform cannot detect one changed elsewhere.
+- `sensitive_inputs_wo_version` (Number) Any number. Change it whenever `sensitive_inputs_wo` changes, so that Terraform sends the new value.
 - `status` (String) `draft` (does not run), `active` (runs) or `archived`. Defaults to `draft`.
 - `tags` (Set of String) Tags, in lowercase.
 - `trigger_masking_json` (String) JSON object limiting how often the trigger fires: `hash`, `ttl` and `threshold`.
@@ -130,5 +131,6 @@ terraform import posthog_workflow.example 12345/01900000-0000-0000-0000-00000000
 # If project_id is configured at the provider level, you can omit it:
 terraform import posthog_workflow.example 01900000-0000-0000-0000-000000000000
 
-# Secrets are not imported, and applying after an import keeps the ones PostHog holds.
+# Secrets are not imported. Leave sensitive_inputs_wo and its version out to keep
+# the ones PostHog holds. If you set them, the first apply sends your values.
 ```

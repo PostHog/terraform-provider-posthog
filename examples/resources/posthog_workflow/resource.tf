@@ -56,7 +56,8 @@ resource "posthog_workflow" "checkout_nudge" {
     { from = "nudge", to = "exit_node", type = "continue" },
   ])
 
-  # Secret inputs, keyed by step id and then input name. Raise the version to send a new value.
+  # Secret inputs, keyed by step id and then input name. They are sent when the workflow
+  # is created and when the version changes.
   sensitive_inputs_wo = jsonencode({
     nudge = { signing_secret = { value = var.signing_secret } }
   })

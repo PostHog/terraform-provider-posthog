@@ -209,6 +209,11 @@ resource "posthog_workflow" "test" {
 				Check:  sent("s3cret-1"),
 			},
 			{
+				// Nor by an update to something else, which would undo a secret rotated in the app.
+				Config: with(func(c *workflowConfig) { c.secret, c.name = 2, "Renamed" }),
+				Check:  sent("s3cret-1"),
+			},
+			{
 				Config: with(func(c *workflowConfig) { c.secret, c.secretVersion = 2, 2 }),
 				Check:  sent("s3cret-2"),
 			},

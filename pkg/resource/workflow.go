@@ -159,8 +159,9 @@ func (o WorkflowOps) Schema() schema.Schema {
 				Sensitive: true,
 				WriteOnly: true,
 				MarkdownDescription: "Secret step inputs, as JSON shaped `{\"step_id\": {\"input_name\": {\"value\": ...}}}`. " +
-					"Write-only: it is sent to PostHog and never stored in the plan or state, which needs Terraform 1.11 or later. " +
-					"Change `sensitive_inputs_wo_version` to send a new value. " +
+					"Write-only: it is never stored in the plan or state, which needs Terraform 1.11 or later. " +
+					"It is sent when the workflow is created and when `sensitive_inputs_wo_version` changes, " +
+					"so change the version whenever you change this, including when you add an input. " +
 					"Removing an input from here does not clear it in PostHog, and PostHog never returns secrets, so Terraform cannot detect one changed elsewhere.",
 				Validators: []validator.String{
 					stringvalidator.AlsoRequires(path.MatchRoot("sensitive_inputs_wo_version")),
@@ -168,7 +169,7 @@ func (o WorkflowOps) Schema() schema.Schema {
 			},
 			"sensitive_inputs_wo_version": schema.Int64Attribute{
 				Optional:            true,
-				MarkdownDescription: "Any number. Change it when `sensitive_inputs_wo` changes, so that Terraform sends the new value.",
+				MarkdownDescription: "Any number. Change it whenever `sensitive_inputs_wo` changes, so that Terraform sends the new value.",
 				Validators: []validator.Int64{
 					int64validator.AlsoRequires(path.MatchRoot("sensitive_inputs_wo")),
 				},
@@ -297,10 +298,12 @@ func (o WorkflowOps) BuildUpdateRequest(ctx context.Context, plan, _ WorkflowRes
 	return req, diags
 }
 
-// ApplyConfig adds the write-only secrets, which only the configuration holds.
-func (o WorkflowOps) ApplyConfig(_ context.Context, config WorkflowResourceTFModel, req *httpclient.WorkflowRequest) diag.Diagnostics {
+// ApplyConfig adds the write-only secrets, which only the configuration holds. They are sent on
+// create and when their version changes. Otherwise they are left out, which keeps what PostHog
+// stores, so an unrelated update does not undo a secret changed elsewhere.
+func (o WorkflowOps) ApplyConfig(_ context.Context, config WorkflowResourceTFModel, state *WorkflowResourceTFModel, req *httpclient.WorkflowRequest) diag.Diagnostics {
 	var diags diag.Diagnostics
-	if !core.IsKnown(config.SensitiveInputsWO) {
+	if !core.IsKnown(config.SensitiveInputsWO) || (state != nil && config.SensitiveInputsWOVersion.Equal(state.SensitiveInputsWOVersion)) {
 		return diags
 	}
 	actions, err := workflowActionsRequest(config.ActionsJSON, config.SensitiveInputsWO)
