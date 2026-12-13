@@ -346,7 +346,8 @@ func (o WorkflowOps) MapResponseToModel(ctx context.Context, resp httpclient.Wor
 			diags.AddError("Failed to read "+name, err.Error())
 			return
 		}
-		if target.IsNull() && (value == nil || isEmptyList(value)) {
+		// An unset optional list stays unset when PostHog returns it empty.
+		if name == "variables" && target.IsNull() && isEmptyList(value) {
 			return
 		}
 		if value == nil {

@@ -164,3 +164,12 @@ func TestWorkflowWarnsOnChangingARunningWorkflow(t *testing.T) {
 		})
 	}
 }
+
+// actions_json and edges_json are required, so an import has to fill them even when empty.
+func TestWorkflowImportKeepsAnEmptyGraph(t *testing.T) {
+	var model WorkflowResourceTFModel
+	mapWorkflow(t, httpclient.Workflow{ID: "1", Actions: json.RawMessage(`[]`), Edges: json.RawMessage(`[]`)}, &model)
+
+	assert.Equal(t, "[]", model.ActionsJSON.ValueString())
+	assert.Equal(t, "[]", model.EdgesJSON.ValueString())
+}
