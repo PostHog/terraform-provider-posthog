@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const workloadTrustPolicyID = "01900000-0000-7000-8000-0000000000b1"
@@ -91,6 +93,8 @@ resource "posthog_workload_trust_policy" "test" {
   service_account_id = "01900000-0000-7000-8000-0000000000c1"
 }
 `
+	withoutServiceAccount := strings.Replace(policy, `  service_account_id = "01900000-0000-7000-8000-0000000000c1"`, "", 1)
+	require.NotEqual(t, policy, withoutServiceAccount)
 	imported := policy + `
 import {
   to = posthog_workload_trust_policy.test
@@ -130,6 +134,8 @@ removed {
 				Check: resource.TestCheckResourceAttr(address, "workload_provider", "github_actions"),
 			},
 			{Config: policy, PlanOnly: true},
+			// Leaving the service account out of the configuration ignores it.
+			{Config: withoutServiceAccount, PlanOnly: true},
 			driftStep(map[string]any{"scopes": []string{"error_tracking:write", "feature_flag:write"}}),
 			driftStep(map[string]any{"conditions": map[string]any{}}),
 			driftStep(map[string]any{"enabled": false}),

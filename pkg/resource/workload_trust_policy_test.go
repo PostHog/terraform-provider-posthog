@@ -39,6 +39,17 @@ func TestWorkloadTrustPolicyMapResponse(t *testing.T) {
 	assert.True(t, model.CreatedAt.IsNull())
 }
 
+func TestWorkloadTrustPolicyMapResponseWithoutServiceAccount(t *testing.T) {
+	var response httpclient.WorkloadTrustPolicy
+	require.NoError(t, json.Unmarshal([]byte(`{"id": "01900000-0000-7000-8000-0000000000b1", "scopes": ["insight:read"]}`), &response))
+
+	var model WorkloadTrustPolicyResourceTFModel
+	diags := WorkloadTrustPolicyOps{}.MapResponseToModel(context.Background(), response, &model)
+	require.False(t, diags.HasError(), diags)
+
+	assert.True(t, model.ServiceAccountID.IsNull())
+}
+
 func TestWorkloadTrustPolicyNeverWrites(t *testing.T) {
 	ops := WorkloadTrustPolicyOps{}
 	ctx := context.Background()

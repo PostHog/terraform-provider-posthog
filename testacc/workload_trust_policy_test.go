@@ -70,9 +70,9 @@ func testAccWorkloadTrustPolicyConfig(policy httpclient.WorkloadTrustPolicy) str
 		return escape.Replace(fmt.Sprintf("%q", value))
 	}
 
-	var serviceAccountID string
+	var serviceAccount string
 	if policy.ServiceAccount != nil {
-		serviceAccountID = policy.ServiceAccount.ID
+		serviceAccount = "service_account_id = " + quote(policy.ServiceAccount.ID)
 	}
 
 	var conditions, scopes strings.Builder
@@ -90,11 +90,11 @@ resource "posthog_workload_trust_policy" "test" {
   subject      = %s
   subject_name = %s
   enabled      = %t
-  service_account_id = %s
+  %s
   conditions = {
 %s  }
   scopes = [%s]
 }
 `, quote(policy.Name), quote(policy.Issuer), quote(policy.Subject), quote(policy.SubjectName),
-		policy.Enabled, quote(serviceAccountID), conditions.String(), scopes.String())
+		policy.Enabled, serviceAccount, conditions.String(), scopes.String())
 }

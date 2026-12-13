@@ -55,7 +55,6 @@ resource "posthog_workload_trust_policy" "deploy" {
 - `issuer` (String) OIDC issuer of the workload, such as `https://token.actions.githubusercontent.com` for GitHub Actions.
 - `name` (String) Name that says what the policy is for.
 - `scopes` (Set of String) Scopes that every token minted under this policy carries.
-- `service_account_id` (String) UUID of the service account that tokens from this policy act as.
 - `subject` (String) The workload's immutable ID, such as a GitHub repository ID.
 - `subject_name` (String) The workload's name, such as `owner/repo`.
 
@@ -64,6 +63,7 @@ resource "posthog_workload_trust_policy" "deploy" {
 - `conditions` (Map of String) Claims a token must carry, as claim name to exact value, such as a branch or an environment. Leaving this out means the policy has no conditions.
 - `enabled` (Boolean) Whether the policy can mint tokens. Defaults to `true`.
 - `project_id` (String) Project ID (environment) for this resource. Overrides the provider-level project_id.
+- `service_account_id` (String) UUID of the service account that tokens from this policy act as. Set it to see a change of service account in the plan, or leave it out to ignore it.
 
 ### Read-Only
 

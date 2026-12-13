@@ -125,7 +125,18 @@ func (o WorkloadTrustPolicyOps) Schema() schema.Schema {
 					setvalidator.SizeAtLeast(1),
 				},
 			},
-			"service_account_id": requiredString(255, "UUID of the service account that tokens from this policy act as."),
+			"service_account_id": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "UUID of the service account that tokens from this policy act as. " +
+					"Set it to see a change of service account in the plan, or leave it out to ignore it.",
+				Validators: []validator.String{
+					stringvalidator.LengthBetween(1, 255),
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
 			"enabled": schema.BoolAttribute{
 				Optional:            true,
 				Computed:            true,
