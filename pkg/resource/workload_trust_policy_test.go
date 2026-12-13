@@ -3,8 +3,13 @@ package resource
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/posthog/terraform-provider/pkg/httpclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +53,29 @@ func TestWorkloadTrustPolicyMapResponseWithoutServiceAccount(t *testing.T) {
 	require.False(t, diags.HasError(), diags)
 
 	assert.True(t, model.ServiceAccountID.IsNull())
+}
+
+func TestWorkloadTrustPolicyConditionValues(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value attr.Value
+		valid bool
+	}{
+		"one character":  {types.StringValue("a"), true},
+		"200 characters": {types.StringValue(strings.Repeat("é", 200)), true},
+		"unknown":        {types.StringUnknown(), true},
+		"null":           {types.StringNull(), false},
+		"empty":          {types.StringValue(""), false},
+		"201 characters": {types.StringValue(strings.Repeat("a", 201)), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var resp validator.MapResponse
+			conditionValuesValidator{}.ValidateMap(context.Background(), validator.MapRequest{
+				Path:        path.Root("conditions"),
+				ConfigValue: types.MapValueMust(types.StringType, map[string]attr.Value{"environment": tc.value}),
+			}, &resp)
+			assert.Equal(t, tc.valid, !resp.Diagnostics.HasError(), resp.Diagnostics)
+		})
+	}
 }
 
 func TestWorkloadTrustPolicyNeverWrites(t *testing.T) {

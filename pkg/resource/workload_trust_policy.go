@@ -3,8 +3,9 @@ package resource
 import (
 	"context"
 	"errors"
+	"fmt"
+	"unicode/utf8"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -114,7 +115,7 @@ func (o WorkloadTrustPolicyOps) Schema() schema.Schema {
 				MarkdownDescription: "Claims a token must carry, as claim name to exact value, such as a branch or an environment. " +
 					"Leaving this out means the policy has no conditions.",
 				Validators: []validator.Map{
-					mapvalidator.ValueStringsAre(stringvalidator.LengthBetween(1, 200)),
+					conditionValuesValidator{},
 				},
 			},
 			"scopes": schema.SetAttribute{
@@ -155,6 +156,31 @@ func (o WorkloadTrustPolicyOps) Schema() schema.Schema {
 				MarkdownDescription: "Timestamp when the policy was last changed.",
 			},
 		},
+	}
+}
+
+// conditionValuesValidator checks that each condition value has 1 to 200
+// characters. PostHog drops empty values, so one would never plan clean.
+type conditionValuesValidator struct{}
+
+func (v conditionValuesValidator) Description(_ context.Context) string {
+	return "each value must have 1 to 200 characters"
+}
+
+func (v conditionValuesValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v conditionValuesValidator) ValidateMap(ctx context.Context, req validator.MapRequest, resp *validator.MapResponse) {
+	for claim, element := range req.ConfigValue.Elements() {
+		value, ok := element.(types.String)
+		if !ok || value.IsUnknown() {
+			continue
+		}
+		if length := utf8.RuneCountInString(value.ValueString()); length < 1 || length > 200 {
+			resp.Diagnostics.AddAttributeError(req.Path.AtMapKey(claim), "Invalid condition value",
+				fmt.Sprintf("Condition %q: %s, got %d.", claim, v.Description(ctx), length))
+		}
 	}
 }
 
