@@ -199,7 +199,7 @@ func (o WorkloadTrustPolicyOps) MapResponseToModel(ctx context.Context, resp htt
 }
 
 func (o WorkloadTrustPolicyOps) Create(_ context.Context, _ httpclient.PosthogClient, _ WorkloadTrustPolicyResourceTFModel, _ struct{}) (httpclient.WorkloadTrustPolicy, error) {
-	return httpclient.WorkloadTrustPolicy{}, errors.New(workloadTrustPolicyCreateDetail)
+	return httpclient.WorkloadTrustPolicy{}, errors.New("workload trust policies are import-only")
 }
 
 func (o WorkloadTrustPolicyOps) Read(ctx context.Context, client httpclient.PosthogClient, model WorkloadTrustPolicyResourceTFModel) (httpclient.WorkloadTrustPolicy, httpclient.HTTPStatusCode, error) {
@@ -207,7 +207,7 @@ func (o WorkloadTrustPolicyOps) Read(ctx context.Context, client httpclient.Post
 }
 
 func (o WorkloadTrustPolicyOps) Update(_ context.Context, _ httpclient.PosthogClient, _ WorkloadTrustPolicyResourceTFModel, _ struct{}) (httpclient.WorkloadTrustPolicy, httpclient.HTTPStatusCode, error) {
-	return httpclient.WorkloadTrustPolicy{}, 0, errors.New(workloadTrustPolicyUpdateDetail)
+	return httpclient.WorkloadTrustPolicy{}, 0, errors.New("workload trust policies are import-only")
 }
 
 // Delete fails rather than dropping the policy from state, which would leave a
