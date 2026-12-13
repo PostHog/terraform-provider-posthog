@@ -46,16 +46,17 @@ func NewWorkloadTrustPolicy() resource.Resource {
 type WorkloadTrustPolicyResourceTFModel struct {
 	core.BaseStringIdentifiable
 	core.BaseProjectID
-	Name         types.String `tfsdk:"name"`
-	Issuer       types.String `tfsdk:"issuer"`
-	ProviderName types.String `tfsdk:"workload_provider"`
-	Subject      types.String `tfsdk:"subject"`
-	SubjectName  types.String `tfsdk:"subject_name"`
-	Conditions   types.Map    `tfsdk:"conditions"`
-	Scopes       types.Set    `tfsdk:"scopes"`
-	Enabled      types.Bool   `tfsdk:"enabled"`
-	CreatedAt    types.String `tfsdk:"created_at"`
-	UpdatedAt    types.String `tfsdk:"updated_at"`
+	Name             types.String `tfsdk:"name"`
+	Issuer           types.String `tfsdk:"issuer"`
+	ProviderName     types.String `tfsdk:"workload_provider"`
+	Subject          types.String `tfsdk:"subject"`
+	SubjectName      types.String `tfsdk:"subject_name"`
+	Conditions       types.Map    `tfsdk:"conditions"`
+	Scopes           types.Set    `tfsdk:"scopes"`
+	Enabled          types.Bool   `tfsdk:"enabled"`
+	ServiceAccountID types.String `tfsdk:"service_account_id"`
+	CreatedAt        types.String `tfsdk:"created_at"`
+	UpdatedAt        types.String `tfsdk:"updated_at"`
 }
 
 // WorkloadTrustPolicyOps implements an import-only resource: PostHog refuses
@@ -124,6 +125,7 @@ func (o WorkloadTrustPolicyOps) Schema() schema.Schema {
 					setvalidator.SizeAtLeast(1),
 				},
 			},
+			"service_account_id": requiredString(255, "UUID of the service account that tokens from this policy act as."),
 			"enabled": schema.BoolAttribute{
 				Optional:            true,
 				Computed:            true,
@@ -184,6 +186,11 @@ func (o WorkloadTrustPolicyOps) MapResponseToModel(ctx context.Context, resp htt
 	model.Enabled = types.BoolValue(resp.Enabled)
 	model.CreatedAt = types.StringPointerValue(resp.CreatedAt)
 	model.UpdatedAt = types.StringPointerValue(resp.UpdatedAt)
+
+	model.ServiceAccountID = types.StringNull()
+	if resp.ServiceAccount != nil {
+		model.ServiceAccountID = types.StringValue(resp.ServiceAccount.ID)
+	}
 
 	conditions := resp.Conditions
 	if conditions == nil {

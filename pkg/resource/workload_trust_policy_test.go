@@ -31,6 +31,7 @@ func TestWorkloadTrustPolicyMapResponse(t *testing.T) {
 	diags := WorkloadTrustPolicyOps{}.MapResponseToModel(context.Background(), response, &model)
 	require.False(t, diags.HasError(), diags)
 
+	assert.Equal(t, "01900000-0000-7000-8000-0000000000c1", model.ServiceAccountID.ValueString())
 	assert.False(t, model.Enabled.ValueBool())
 	assert.False(t, model.Conditions.IsNull(), "no conditions reads as an empty map, matching the schema default")
 	assert.Empty(t, model.Conditions.Elements())

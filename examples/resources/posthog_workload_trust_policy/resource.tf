@@ -20,4 +20,7 @@ resource "posthog_workload_trust_policy" "deploy" {
   }
 
   scopes = ["error_tracking:write"]
+
+  # The service account that tokens from this policy act as.
+  service_account_id = "01900000-0000-7000-8000-000000000001"
 }

@@ -41,6 +41,9 @@ resource "posthog_workload_trust_policy" "deploy" {
   }
 
   scopes = ["error_tracking:write"]
+
+  # The service account that tokens from this policy act as.
+  service_account_id = "01900000-0000-7000-8000-000000000001"
 }
 ```
 
@@ -52,6 +55,7 @@ resource "posthog_workload_trust_policy" "deploy" {
 - `issuer` (String) OIDC issuer of the workload, such as `https://token.actions.githubusercontent.com` for GitHub Actions.
 - `name` (String) Name that says what the policy is for.
 - `scopes` (Set of String) Scopes that every token minted under this policy carries.
+- `service_account_id` (String) UUID of the service account that tokens from this policy act as.
 - `subject` (String) The workload's immutable ID, such as a GitHub repository ID.
 - `subject_name` (String) The workload's name, such as `owner/repo`.
 

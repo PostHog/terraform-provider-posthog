@@ -47,17 +47,18 @@ func newWorkloadTrustPolicyServer(t *testing.T) *workloadTrustPolicyServer {
 			return
 		}
 		policy := map[string]any{
-			"id":           workloadTrustPolicyID,
-			"name":         "Upload source maps",
-			"issuer":       "https://token.actions.githubusercontent.com",
-			"provider":     "github_actions",
-			"subject":      "123456789",
-			"subject_name": "example/app",
-			"conditions":   map[string]any{"environment": "production"},
-			"scopes":       []string{"error_tracking:write"},
-			"enabled":      true,
-			"created_at":   "2026-12-01T00:00:00Z",
-			"updated_at":   "2026-12-01T00:00:00Z",
+			"id":              workloadTrustPolicyID,
+			"name":            "Upload source maps",
+			"issuer":          "https://token.actions.githubusercontent.com",
+			"provider":        "github_actions",
+			"subject":         "123456789",
+			"subject_name":    "example/app",
+			"conditions":      map[string]any{"environment": "production"},
+			"scopes":          []string{"error_tracking:write"},
+			"enabled":         true,
+			"service_account": map[string]any{"id": "01900000-0000-7000-8000-0000000000c1", "name": "CI", "is_active": true},
+			"created_at":      "2026-12-01T00:00:00Z",
+			"updated_at":      "2026-12-01T00:00:00Z",
 		}
 		maps.Copy(policy, s.changes)
 		w.Header().Set("Content-Type", "application/json")
@@ -87,6 +88,7 @@ resource "posthog_workload_trust_policy" "test" {
   subject_name = "example/app"
   conditions   = { environment = "production" }
   scopes       = ["error_tracking:write"]
+  service_account_id = "01900000-0000-7000-8000-0000000000c1"
 }
 `
 	imported := policy + `
@@ -131,6 +133,7 @@ removed {
 			driftStep(map[string]any{"scopes": []string{"error_tracking:write", "feature_flag:write"}}),
 			driftStep(map[string]any{"conditions": map[string]any{}}),
 			driftStep(map[string]any{"enabled": false}),
+			driftStep(map[string]any{"service_account": map[string]any{"id": "01900000-0000-7000-8000-0000000000c2"}}),
 			{
 				Config:      policy,
 				ExpectError: regexp.MustCompile(`can't be changed with Terraform`),

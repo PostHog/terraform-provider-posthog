@@ -18,8 +18,14 @@ type WorkloadTrustPolicy struct {
 	Conditions  map[string]string `json:"conditions"`
 	Scopes      []string          `json:"scopes"`
 	Enabled     bool              `json:"enabled"`
-	CreatedAt   *string           `json:"created_at,omitempty"`
-	UpdatedAt   *string           `json:"updated_at,omitempty"`
+	// ServiceAccount is the account the policy's tokens act as.
+	ServiceAccount *WorkloadServiceAccount `json:"service_account,omitempty"`
+	CreatedAt      *string                 `json:"created_at,omitempty"`
+	UpdatedAt      *string                 `json:"updated_at,omitempty"`
+}
+
+type WorkloadServiceAccount struct {
+	ID string `json:"id"`
 }
 
 func (c *PosthogClient) GetWorkloadTrustPolicy(ctx context.Context, projectID, id string) (WorkloadTrustPolicy, HTTPStatusCode, error) {
