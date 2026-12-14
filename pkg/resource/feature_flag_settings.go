@@ -61,24 +61,29 @@ func checkEvaluationContextsApplied(req httpclient.FeatureFlagRequest, flag http
 	return fmt.Errorf("PostHog did not apply evaluation_contexts (requested %q, the flag has %q); PostHog ignores evaluation contexts unless the feature is enabled for your organization", requested, applied)
 }
 
-// Validate before sending values the API would normalize and change in state.
-type canonicalFeatureFlagContextValidator struct{}
-
-func (canonicalFeatureFlagContextValidator) Description(context.Context) string {
-	return "Context names must be lowercase without surrounding whitespace."
+// canonicalNameValidator rejects a name that PostHog would store lowercased and
+// trimmed, such as a feature flag's evaluation context or a workflow's tag, because
+// the stored name could never match the configuration.
+type canonicalNameValidator struct {
+	summary string // Diagnostic summary, such as "Invalid tag".
+	names   string // What the values are, such as "Tags".
 }
 
-func (v canonicalFeatureFlagContextValidator) MarkdownDescription(ctx context.Context) string {
+func (v canonicalNameValidator) Description(context.Context) string {
+	return v.names + " must be lowercase without surrounding whitespace."
+}
+
+func (v canonicalNameValidator) MarkdownDescription(ctx context.Context) string {
 	return v.Description(ctx)
 }
 
-func (v canonicalFeatureFlagContextValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+func (v canonicalNameValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
 	value := req.ConfigValue.ValueString()
 	if value != strings.ToLower(strings.TrimSpace(value)) {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid evaluation context", v.Description(ctx))
+		resp.Diagnostics.AddAttributeError(req.Path, v.summary, v.Description(ctx))
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -33,6 +35,18 @@ var (
 		"exit_on_trigger_not_matched",
 		"exit_on_trigger_not_matched_or_conversion",
 		"exit_only_at_end",
+	}
+
+	// PostHog stores the exit condition a run actually follows, rather than the one it was sent.
+	// It re-checks only event and cohort triggers before each step, so on any other trigger it
+	// replaces the conditions that need that check. Triggers that start a run with no person
+	// attached always get exit_only_at_end. See exit_condition_that_runs and
+	// ROW_SCOPED_TRIGGER_TYPES in PostHog's workflows product.
+	workflowRecheckedTriggers            = []string{"event", "cohort"}
+	workflowRowScopedTriggers            = []string{"data-warehouse-table", "data-warehouse-view", "internal-event"}
+	workflowExitConditionsWithoutRecheck = map[string]string{
+		"exit_on_trigger_not_matched":               "exit_only_at_end",
+		"exit_on_trigger_not_matched_or_conversion": "exit_on_conversion",
 	}
 )
 
@@ -114,7 +128,7 @@ func (o WorkflowOps) Schema() schema.Schema {
 				Default:             setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{})),
 				MarkdownDescription: "Tags, in lowercase.",
 				Validators: []validator.Set{
-					setvalidator.ValueStringsAre(lowercaseValidator{}),
+					setvalidator.ValueStringsAre(canonicalNameValidator{summary: "Invalid tag", names: "Tags"}),
 				},
 			},
 			"status": schema.StringAttribute{
@@ -130,7 +144,8 @@ func (o WorkflowOps) Schema() schema.Schema {
 				Optional: true,
 				Computed: true,
 				MarkdownDescription: "When a run leaves the workflow: `" + strings.Join(workflowExitConditions, "`, `") + "`. " +
-					"PostHog picks `exit_on_conversion` when unset, and overrides this for triggers that run once per row or record.",
+					"PostHog picks `exit_on_conversion` when unset. The two `exit_on_trigger_not_matched` conditions need an `event` or `cohort` trigger, " +
+					"and triggers that start a run with no person attached (`" + strings.Join(workflowRowScopedTriggers, "`, `") + "`) only allow `exit_only_at_end`.",
 				Validators: []validator.String{
 					stringvalidator.OneOf(workflowExitConditions...),
 				},
@@ -150,7 +165,15 @@ func (o WorkflowOps) Schema() schema.Schema {
 				MarkdownDescription: "JSON array connecting the steps: `{from, to, type, index}`, where `type` is `continue` or `branch`. " +
 					"A `branch` edge needs the `index` of the branch it follows.",
 			},
-			"variables_json":                optionalJSON("JSON array of workflow variables."),
+			"variables_json": schema.StringAttribute{
+				Optional:   true,
+				CustomType: core.NormalizedJSONType{},
+				MarkdownDescription: "JSON array of workflow variables, each `{key, label, type, default}`. " +
+					"PostHog stores every value as a string, so write a number variable's default as `default = \"5\"`.",
+				Validators: []validator.String{
+					workflowVariablesValidator{},
+				},
+			},
 			"conversion_json":               optionalJSON("JSON object describing the conversion goal: `filters`, `events` and `window`."),
 			"trigger_masking_json":          optionalJSON("JSON object limiting how often the trigger fires: `hash`, `ttl` and `threshold`."),
 			"email_sending_rate_limit_json": optionalJSON("JSON object limiting email sends: `count`, and `period` set to `minute` or `hour`."),
@@ -193,8 +216,8 @@ func (o WorkflowOps) Schema() schema.Schema {
 	}
 }
 
-// ModifyResourcePlan checks the secrets against the steps, which needs both
-// attributes, and warns before a change to a running workflow.
+// ModifyResourcePlan checks the secrets and the exit condition against the steps,
+// which needs more than one attribute, and warns before a change to a running workflow.
 func (o WorkflowOps) ModifyResourcePlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
@@ -212,6 +235,11 @@ func (o WorkflowOps) ModifyResourcePlan(ctx context.Context, req resource.Modify
 			resp.Diagnostics.AddAttributeError(path.Root("sensitive_inputs_wo"), "Invalid sensitive_inputs_wo", err.Error())
 		}
 	}
+	if core.IsKnown(config.ExitCondition) && core.IsKnown(config.ActionsJSON) {
+		if detail := workflowExitConditionProblem(config.ExitCondition.ValueString(), config.ActionsJSON.ValueString()); detail != "" {
+			resp.Diagnostics.AddAttributeError(path.Root("exit_condition"), "Invalid exit_condition", detail)
+		}
+	}
 
 	if req.State.Raw.IsNull() || plan.Status.ValueString() != workflowStatusActive {
 		return
@@ -225,6 +253,40 @@ func (o WorkflowOps) ModifyResourcePlan(ctx context.Context, req resource.Modify
 		resp.Diagnostics.AddWarning("This changes a running workflow",
 			"The new steps take effect as soon as this is applied, including for runs already in progress.")
 	}
+}
+
+// workflowExitConditionProblem explains why PostHog would store a different exit
+// condition than the configured one for the workflow's trigger, which would fail the
+// apply. It returns "" when PostHog keeps the configured one.
+func workflowExitConditionProblem(exitCondition, actionsJSON string) string {
+	actions, err := decodeWorkflowJSON([]byte(actionsJSON))
+	if err != nil {
+		return ""
+	}
+	var triggerType string
+	for _, item := range asList(actions) {
+		if action := asObject(item); action["type"] == "trigger" {
+			triggerType, _ = asObject(action["config"])["type"].(string)
+			break
+		}
+	}
+	switch {
+	case triggerType == "":
+		return ""
+	case slices.Contains(workflowRowScopedTriggers, triggerType):
+		if exitCondition == "exit_only_at_end" {
+			return ""
+		}
+		return fmt.Sprintf("A %q trigger starts runs with no person attached, so PostHog always stores exit_only_at_end. "+
+			"Set exit_condition to exit_only_at_end, or leave it out.", triggerType)
+	case slices.Contains(workflowRecheckedTriggers, triggerType):
+		return ""
+	}
+	if stored, needsRecheck := workflowExitConditionsWithoutRecheck[exitCondition]; needsRecheck {
+		return fmt.Sprintf("PostHog only re-checks event and cohort triggers before each step, so with a %q trigger it stores %s instead. "+
+			"Set exit_condition to %s, or leave it out.", triggerType, stored, stored)
+	}
+	return ""
 }
 
 // workflowActionsRequest builds the actions to send, with the secrets merged in.
@@ -242,7 +304,7 @@ func workflowActionsRequest(actionsJSON core.NormalizedJSON, secretsJSON types.S
 			return nil, err
 		}
 	}
-	encoded, err := encodeWorkflowJSON(actions)
+	encoded, err := marshalJSON(actions)
 	return json.RawMessage(encoded), err
 }
 
@@ -340,7 +402,7 @@ func (o WorkflowOps) MapResponseToModel(ctx context.Context, resp httpclient.Wor
 	diags.Append(d...)
 
 	// read replaces a JSON attribute with what PostHog returned, minus what it added.
-	read := func(name string, target *core.NormalizedJSON, raw json.RawMessage, prune func(value, reference any)) {
+	read := func(name string, target *core.NormalizedJSON, raw json.RawMessage, prune func(value, reference any) any) {
 		value, err := decodeWorkflowJSON(raw)
 		if err != nil {
 			diags.AddError("Failed to read "+name, err.Error())
@@ -362,10 +424,7 @@ func (o WorkflowOps) MapResponseToModel(ctx context.Context, resp httpclient.Wor
 				return
 			}
 		}
-		if prune != nil {
-			prune(value, reference)
-		}
-		encoded, err := encodeWorkflowJSON(value)
+		encoded, err := marshalJSON(prune(value, reference))
 		if err != nil {
 			diags.AddError("Failed to read "+name, err.Error())
 			return
@@ -373,11 +432,11 @@ func (o WorkflowOps) MapResponseToModel(ctx context.Context, resp httpclient.Wor
 		*target = core.NewNormalizedJSONValue(encoded)
 	}
 	read("actions", &model.ActionsJSON, resp.Actions, pruneWorkflowActions)
-	read("edges", &model.EdgesJSON, resp.Edges, nil)
-	read("variables", &model.VariablesJSON, resp.Variables, nil)
+	read("edges", &model.EdgesJSON, resp.Edges, keepConfigured)
+	read("variables", &model.VariablesJSON, resp.Variables, keepConfigured)
 	read("conversion", &model.ConversionJSON, resp.Conversion, pruneWorkflowConversion)
 	read("trigger_masking", &model.TriggerMaskingJSON, resp.TriggerMasking, pruneWorkflowTriggerMasking)
-	read("email_sending_rate_limit", &model.EmailSendingRateLimitJSON, resp.EmailSendingRateLimit, nil)
+	read("email_sending_rate_limit", &model.EmailSendingRateLimitJSON, resp.EmailSendingRateLimit, keepConfigured)
 
 	return diags
 }
@@ -398,21 +457,48 @@ func (o WorkflowOps) Delete(ctx context.Context, client httpclient.PosthogClient
 	return client.DeleteWorkflow(ctx, model.GetEffectiveProjectID(), model.GetID())
 }
 
-// lowercaseValidator rejects uppercase tags, which PostHog would lowercase.
-type lowercaseValidator struct{}
+// workflowVariablesValidator checks variables_json against how PostHog stores a
+// variable: every value as a string, without surrounding whitespace. A number or a
+// padded string would come back changed and fail the apply, and PostHog rejects a
+// boolean or null.
+type workflowVariablesValidator struct{}
 
-func (v lowercaseValidator) Description(_ context.Context) string { return "must be lowercase" }
+func (v workflowVariablesValidator) Description(_ context.Context) string {
+	return "must be a JSON array of objects whose values are all strings without surrounding whitespace"
+}
 
-func (v lowercaseValidator) MarkdownDescription(ctx context.Context) string {
+func (v workflowVariablesValidator) MarkdownDescription(ctx context.Context) string {
 	return v.Description(ctx)
 }
 
-func (v lowercaseValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+func (v workflowVariablesValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
 	if !core.IsKnown(req.ConfigValue) {
 		return
 	}
-	if value := req.ConfigValue.ValueString(); value != strings.ToLower(value) {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid tag", fmt.Sprintf("Tag %q %s.", value, v.Description(ctx)))
+	fail := func(detail string) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid variables_json", detail)
+	}
+	value, err := decodeWorkflowJSON([]byte(req.ConfigValue.ValueString()))
+	variables, isList := value.([]any)
+	if err != nil || !isList {
+		fail("variables_json " + v.Description(ctx) + ".")
+		return
+	}
+	for i, item := range variables {
+		variable, isObject := item.(map[string]any)
+		if !isObject {
+			fail("variables_json " + v.Description(ctx) + ".")
+			return
+		}
+		for _, key := range slices.Sorted(maps.Keys(variable)) {
+			if text, isString := variable[key].(string); isString && text == strings.TrimSpace(text) {
+				continue
+			}
+			got, _ := marshalJSON(variable[key])
+			fail(fmt.Sprintf("Variable %d has %q set to %s. PostHog stores every value of a variable as a string "+
+				"without surrounding whitespace, such as default = \"5\" for a number variable.", i+1, key, got))
+			return
+		}
 	}
 }
 

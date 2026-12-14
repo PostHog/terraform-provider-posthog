@@ -1,10 +1,17 @@
 package resource
 
-// PostHog adds compiled code and default values to a workflow when it stores it.
-// The functions here remove those additions from what the API returns, using the
-// configured (or previously stored) JSON as the reference for what the user set.
-// A default is only removed when the reference does not have the key, so a value
-// someone sets in the PostHog app still shows as a change.
+// PostHog adds compiled code and default values to a workflow when it stores it,
+// and which defaults it adds depends on each step's template: an email step gets
+// a `design`, a `templating` and UTM settings, for example. So what the provider
+// stores keeps only the keys the configuration (or the previous state) sets, using
+// filterToOnlyIncludeUserFields as the insight and hog function resources do.
+// Steps are matched by id, and other lists by position. A changed value under a
+// configured key, and a step or list entry added or removed in the PostHog app,
+// still show as changes. A key that only the app sets is not tracked.
+//
+// An import has no configuration to compare with. For it, the functions here
+// remove the compiled code and the defaults PostHog is known to add, to keep the
+// generated configuration short.
 
 import (
 	"bytes"
@@ -33,16 +40,6 @@ func decodeWorkflowJSON(raw []byte) (any, error) {
 		return nil, fmt.Errorf("failed to parse JSON: %w", err)
 	}
 	return value, nil
-}
-
-func encodeWorkflowJSON(value any) (string, error) {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return "", fmt.Errorf("failed to encode JSON: %w", err)
-	}
-	return strings.TrimSuffix(buffer.String(), "\n"), nil
 }
 
 func asObject(value any) map[string]any {
@@ -172,42 +169,59 @@ func pruneWorkflowAction(action, reference map[string]any) {
 	pruneWorkflowInputs(config["inputs"], ref["inputs"])
 }
 
+// keepConfigured keeps only the keys reference sets. Without a reference, as on
+// import, it returns value whole.
+func keepConfigured(value, reference any) any {
+	if reference == nil {
+		return value
+	}
+	return filterToOnlyIncludeUserFields(reference, value)
+}
+
 // pruneWorkflowActions matches steps by id, so reordering them does not pair a
-// step with another one's reference.
-func pruneWorkflowActions(value, reference any) {
+// step with another one's reference. A step the reference does not have, such as
+// one added in the PostHog app, only loses the defaults PostHog is known to add,
+// so it shows as a change.
+func pruneWorkflowActions(value, reference any) any {
 	references := map[any]map[string]any{}
 	for _, item := range asList(reference) {
 		if action := asObject(item); action != nil {
 			references[action["id"]] = action
 		}
 	}
-	for _, item := range asList(value) {
-		if action := asObject(item); action != nil {
-			pruneWorkflowAction(action, references[action["id"]])
+	actions := asList(value)
+	for i, item := range actions {
+		action := asObject(item)
+		if action == nil {
+			continue
+		}
+		ref := references[action["id"]]
+		pruneWorkflowAction(action, ref)
+		if ref != nil {
+			actions[i] = filterToOnlyIncludeUserFields(ref, action)
 		}
 	}
+	return value
 }
 
-func pruneWorkflowConversion(value, reference any) {
-	conversion := asObject(value)
-	if conversion == nil {
-		return
+func pruneWorkflowConversion(value, reference any) any {
+	if conversion := asObject(value); conversion != nil {
+		ref := asObject(reference)
+		deleteCompiledKeys(conversion)
+		dropDefault(conversion, ref, "events", isEmptyList)
+		pruneWorkflowFiltersIn(conversion["events"], ref["events"])
 	}
-	ref := asObject(reference)
-	deleteCompiledKeys(conversion)
-	dropDefault(conversion, ref, "events", isEmptyList)
-	pruneWorkflowFiltersIn(conversion["events"], ref["events"])
+	return keepConfigured(value, reference)
 }
 
-func pruneWorkflowTriggerMasking(value, reference any) {
-	masking := asObject(value)
-	if masking == nil {
-		return
+func pruneWorkflowTriggerMasking(value, reference any) any {
+	if masking := asObject(value); masking != nil {
+		ref := asObject(reference)
+		deleteCompiledKeys(masking)
+		dropDefault(masking, ref, "threshold", isNull)
+		dropDefault(masking, ref, "ttl", isNull)
 	}
-	ref := asObject(reference)
-	deleteCompiledKeys(masking)
-	dropDefault(masking, ref, "threshold", isNull)
-	dropDefault(masking, ref, "ttl", isNull)
+	return keepConfigured(value, reference)
 }
 
 // mergeWorkflowSecrets adds secret inputs, keyed by step id and then input name,

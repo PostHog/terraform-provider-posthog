@@ -1,0 +1,64 @@
+{
+  "actions": [
+    {
+      "id": "trigger_node",
+      "name": "Signed up",
+      "type": "trigger",
+      "config": {
+        "type": "event",
+        "filters": {
+          "events": [
+            {
+              "id": "user_signed_up",
+              "name": "user_signed_up",
+              "type": "events"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "welcome",
+      "name": "Welcome email",
+      "type": "function_email",
+      "config": {
+        "template_id": "template-email",
+        "inputs": {
+          "email": {
+            "value": {
+              "to": {
+                "email": "{{ person.properties.email }}",
+                "name": ""
+              },
+              "from": {
+                "email": "hello@example.com",
+                "name": "Example"
+              },
+              "subject": "Welcome",
+              "html": "<p>Hi {{ person.properties.name }}</p>",
+              "text": "Hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "exit_node",
+      "name": "Exit",
+      "type": "exit",
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "trigger_node",
+      "to": "welcome",
+      "type": "continue"
+    },
+    {
+      "from": "welcome",
+      "to": "exit_node",
+      "type": "continue"
+    }
+  ]
+}

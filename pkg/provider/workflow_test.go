@@ -241,10 +241,10 @@ resource "posthog_workflow" "test" {
 				ImportStateVerifyIgnore: []string{"sensitive_inputs_wo", "sensitive_inputs_wo_version"},
 			},
 			{
-				// A step changed in the app shows as a difference, and apply restores it.
+				// A configured value changed in the app shows as a difference, and apply restores it.
 				PreConfig: func() {
 					server.edit(func(workflow map[string]any) {
-						workflow["actions"].([]any)[1].(map[string]any)["on_error"] = "abort"
+						workflow["actions"].([]any)[1].(map[string]any)["name"] = "Changed in the app"
 					})
 				},
 				Config:             with(func(c *workflowConfig) { c.secretVersion, c.status, c.name = 0, "active", "Renamed" }),

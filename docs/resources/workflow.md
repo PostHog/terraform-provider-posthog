@@ -102,14 +102,14 @@ resource "posthog_workflow" "checkout_nudge" {
 - `conversion_json` (String) JSON object describing the conversion goal: `filters`, `events` and `window`.
 - `description` (String) Description of the workflow.
 - `email_sending_rate_limit_json` (String) JSON object limiting email sends: `count`, and `period` set to `minute` or `hour`.
-- `exit_condition` (String) When a run leaves the workflow: `exit_on_conversion`, `exit_on_trigger_not_matched`, `exit_on_trigger_not_matched_or_conversion`, `exit_only_at_end`. PostHog picks `exit_on_conversion` when unset, and overrides this for triggers that run once per row or record.
+- `exit_condition` (String) When a run leaves the workflow: `exit_on_conversion`, `exit_on_trigger_not_matched`, `exit_on_trigger_not_matched_or_conversion`, `exit_only_at_end`. PostHog picks `exit_on_conversion` when unset. The two `exit_on_trigger_not_matched` conditions need an `event` or `cohort` trigger, and triggers that start a run with no person attached (`data-warehouse-table`, `data-warehouse-view`, `internal-event`) only allow `exit_only_at_end`.
 - `project_id` (String) Project ID (environment) for this resource. Overrides the provider-level project_id.
 - `sensitive_inputs_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Secret step inputs, as JSON shaped `{"step_id": {"input_name": {"value": ...}}}`. Write-only: it is never stored in the plan or state, which needs Terraform 1.11 or later. It is sent when the workflow is created and when `sensitive_inputs_wo_version` changes, so change the version whenever you change this, including when you add an input. Removing an input from here does not clear it in PostHog, and PostHog never returns secrets, so Terraform cannot detect one changed elsewhere.
 - `sensitive_inputs_wo_version` (Number) Any number. Change it whenever `sensitive_inputs_wo` changes, so that Terraform sends the new value.
 - `status` (String) `draft` (does not run), `active` (runs) or `archived`. Defaults to `draft`.
 - `tags` (Set of String) Tags, in lowercase.
 - `trigger_masking_json` (String) JSON object limiting how often the trigger fires: `hash`, `ttl` and `threshold`.
-- `variables_json` (String) JSON array of workflow variables.
+- `variables_json` (String) JSON array of workflow variables, each `{key, label, type, default}`. PostHog stores every value as a string, so write a number variable's default as `default = "5"`.
 
 ### Read-Only
 
