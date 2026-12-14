@@ -14,7 +14,6 @@ package resource
 // generated configuration short.
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -26,21 +25,6 @@ var workflowCompiledKeys = []string{"bytecode", "bytecode_error", "bytecode_cont
 
 // workflowMaskedSecret is how PostHog returns one entry of a secret dictionary.
 const workflowMaskedSecret = "********"
-
-// decodeWorkflowJSON decodes JSON keeping number text, so that integers above
-// 2^53 are not rounded.
-func decodeWorkflowJSON(raw []byte) (any, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, nil
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, fmt.Errorf("failed to parse JSON: %w", err)
-	}
-	return value, nil
-}
 
 func asObject(value any) map[string]any {
 	object, _ := value.(map[string]any)

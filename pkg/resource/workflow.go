@@ -259,7 +259,7 @@ func (o WorkflowOps) ModifyResourcePlan(ctx context.Context, req resource.Modify
 // condition than the configured one for the workflow's trigger, which would fail the
 // apply. It returns "" when PostHog keeps the configured one.
 func workflowExitConditionProblem(exitCondition, actionsJSON string) string {
-	actions, err := decodeWorkflowJSON([]byte(actionsJSON))
+	actions, err := core.DecodeJSONKeepingNumbers(actionsJSON)
 	if err != nil {
 		return ""
 	}
@@ -291,7 +291,7 @@ func workflowExitConditionProblem(exitCondition, actionsJSON string) string {
 
 // workflowActionsRequest builds the actions to send, with the secrets merged in.
 func workflowActionsRequest(actionsJSON core.NormalizedJSON, secretsJSON types.String) (json.RawMessage, error) {
-	actions, err := decodeWorkflowJSON([]byte(actionsJSON.ValueString()))
+	actions, err := core.DecodeJSONKeepingNumbers(actionsJSON.ValueString())
 	if err != nil {
 		return nil, fmt.Errorf("actions_json: %w", err)
 	}
@@ -403,7 +403,11 @@ func (o WorkflowOps) MapResponseToModel(ctx context.Context, resp httpclient.Wor
 
 	// read replaces a JSON attribute with what PostHog returned, minus what it added.
 	read := func(name string, target *core.NormalizedJSON, raw json.RawMessage, prune func(value, reference any) any) {
-		value, err := decodeWorkflowJSON(raw)
+		// A field missing from PostHog's response reads the same as JSON null.
+		if len(raw) == 0 {
+			raw = json.RawMessage("null")
+		}
+		value, err := core.DecodeJSONKeepingNumbers(string(raw))
 		if err != nil {
 			diags.AddError("Failed to read "+name, err.Error())
 			return
@@ -418,7 +422,7 @@ func (o WorkflowOps) MapResponseToModel(ctx context.Context, resp httpclient.Wor
 		}
 		var reference any
 		if core.IsKnown(*target) {
-			reference, err = decodeWorkflowJSON([]byte(target.ValueString()))
+			reference, err = core.DecodeJSONKeepingNumbers(target.ValueString())
 			if err != nil {
 				diags.AddError("Failed to read "+name, err.Error())
 				return
@@ -478,7 +482,7 @@ func (v workflowVariablesValidator) ValidateString(ctx context.Context, req vali
 	fail := func(detail string) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid variables_json", detail)
 	}
-	value, err := decodeWorkflowJSON([]byte(req.ConfigValue.ValueString()))
+	value, err := core.DecodeJSONKeepingNumbers(req.ConfigValue.ValueString())
 	variables, isList := value.([]any)
 	if err != nil || !isList {
 		fail("variables_json " + v.Description(ctx) + ".")
@@ -520,7 +524,7 @@ func (v workflowActionsValidator) ValidateString(ctx context.Context, req valida
 	fail := func(detail string) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid actions_json", detail)
 	}
-	value, err := decodeWorkflowJSON([]byte(req.ConfigValue.ValueString()))
+	value, err := core.DecodeJSONKeepingNumbers(req.ConfigValue.ValueString())
 	if _, isList := value.([]any); err != nil || !isList {
 		fail("actions_json " + v.Description(ctx) + ".")
 		return
