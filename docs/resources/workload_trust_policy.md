@@ -21,9 +21,7 @@ Reading a policy needs a personal API key with the `workload_trust_policy:read` 
 ```terraform
 # Workload trust policies are import-only. Create the policy in the PostHog app,
 # then import it. To have Terraform write the matching resource block for you,
-# leave it out, add `provider = posthog` to the import block, and run
-# `terraform plan -generate-config-out=generated.tf`. Remove the `provider` line
-# once the file is written, because Terraform rejects it after that.
+# leave it out and run `terraform plan -generate-config-out=generated.tf`.
 import {
   to = posthog_workload_trust_policy.deploy
   id = "01900000-0000-7000-8000-000000000000"
@@ -63,7 +61,7 @@ resource "posthog_workload_trust_policy" "deploy" {
 - `conditions` (Map of String) Claims a token must carry, as claim name to exact value, such as a branch or an environment. Leaving this out means the policy has no conditions.
 - `enabled` (Boolean) Whether the policy can mint tokens. Defaults to `true`.
 - `project_id` (String) Project ID (environment) for this resource. Overrides the provider-level project_id.
-- `service_account_id` (String) UUID of the service account that tokens from this policy act as. Set it to see a change of service account in the plan, or leave it out to ignore it.
+- `service_account_id` (String) UUID of the service account that tokens from this policy act as. PostHog gives every new policy one: leave this out only for an older policy that has none.
 
 ### Read-Only
 

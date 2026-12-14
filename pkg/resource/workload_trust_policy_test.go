@@ -95,5 +95,5 @@ func TestWorkloadTrustPolicyNeverWrites(t *testing.T) {
 	_, _, err = ops.Update(ctx, client, model, struct{}{})
 	assert.Error(t, err)
 	_, err = ops.Delete(ctx, client, model)
-	assert.ErrorContains(t, err, "can still mint tokens")
+	assert.ErrorContains(t, err, "keeps minting tokens while it is enabled")
 }

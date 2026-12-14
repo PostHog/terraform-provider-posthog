@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -134,8 +136,19 @@ removed {
 				Check: resource.TestCheckResourceAttr(address, "workload_provider", "github_actions"),
 			},
 			{Config: policy, PlanOnly: true},
-			// Leaving the service account out of the configuration ignores it.
-			{Config: withoutServiceAccount, PlanOnly: true},
+			{
+				// Leaving the service account out of the configuration shows the policy's one as a difference,
+				// so a service account changed in the app can't go unnoticed.
+				Config:             withoutServiceAccount,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPreRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate),
+						plancheck.ExpectKnownValue(address, tfjsonpath.New("service_account_id"), knownvalue.Null()),
+					},
+				},
+			},
 			driftStep(map[string]any{"scopes": []string{"error_tracking:write", "feature_flag:write"}}),
 			driftStep(map[string]any{"conditions": map[string]any{}}),
 			driftStep(map[string]any{"enabled": false}),

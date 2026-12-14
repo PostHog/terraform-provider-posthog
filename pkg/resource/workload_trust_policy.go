@@ -26,13 +26,15 @@ const (
 	workloadTrustPolicyCreateSummary = "Workload trust policies can't be created with Terraform"
 	workloadTrustPolicyCreateDetail  = "PostHog only lets an organization admin or owner create a workload trust policy, in the PostHog app. " +
 		"Create it there, then import it with an `import` block or `terraform import`. " +
-		"If Terraform managed this policy before, it no longer exists in PostHog: remove the resource from your configuration or import its replacement."
+		"If Terraform managed this policy before, either it was deleted in PostHog or the resource's `project_id` changed: " +
+		"remove the resource from your configuration, or import the policy it should track."
 
 	workloadTrustPolicyUpdateSummary = "Workload trust policies can't be changed with Terraform"
 	workloadTrustPolicyUpdateDetail  = "PostHog only lets an organization admin or owner change a workload trust policy, in the PostHog app. " +
 		"Change the policy there, or change your configuration to match it."
 
-	workloadTrustPolicyDeleteDetail = "workload trust policies can't be deleted with Terraform, and this one can still mint tokens. " +
+	workloadTrustPolicyDeleteDetail = "workload trust policies can't be deleted with Terraform, so this policy stays in PostHog " +
+		"and keeps minting tokens while it is enabled. " +
 		"To revoke it, delete it in the PostHog app and run Terraform again. " +
 		"To keep the policy and stop managing it, use a `removed` block with `destroy = false`, or `terraform state rm`"
 )
@@ -128,14 +130,10 @@ func (o WorkloadTrustPolicyOps) Schema() schema.Schema {
 			},
 			"service_account_id": schema.StringAttribute{
 				Optional: true,
-				Computed: true,
 				MarkdownDescription: "UUID of the service account that tokens from this policy act as. " +
-					"Set it to see a change of service account in the plan, or leave it out to ignore it.",
+					"PostHog gives every new policy one: leave this out only for an older policy that has none.",
 				Validators: []validator.String{
 					stringvalidator.LengthBetween(1, 255),
-				},
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"enabled": schema.BoolAttribute{

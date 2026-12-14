@@ -1,8 +1,6 @@
 # Workload trust policies are import-only. Create the policy in the PostHog app,
 # then import it. To have Terraform write the matching resource block for you,
-# leave it out, add `provider = posthog` to the import block, and run
-# `terraform plan -generate-config-out=generated.tf`. Remove the `provider` line
-# once the file is written, because Terraform rejects it after that.
+# leave it out and run `terraform plan -generate-config-out=generated.tf`.
 import {
   to = posthog_workload_trust_policy.deploy
   id = "01900000-0000-7000-8000-000000000000"
