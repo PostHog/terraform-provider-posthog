@@ -1,0 +1,88 @@
+{
+  "actions": [
+    {
+      "id": "trigger_node",
+      "name": "Signed up",
+      "type": "trigger",
+      "config": {
+        "type": "event",
+        "filters": {
+          "events": [
+            {
+              "id": "user_signed_up",
+              "name": "user_signed_up",
+              "type": "events"
+            }
+          ],
+          "filter_test_accounts": true
+        }
+      }
+    },
+    {
+      "id": "wait_checkout",
+      "name": "Wait for checkout",
+      "type": "wait_until_condition",
+      "config": {
+        "condition": {
+          "filters": null
+        },
+        "events": [
+          {
+            "filters": {
+              "events": [
+                {
+                  "id": "checkout_session_completed",
+                  "name": "checkout_session_completed",
+                  "type": "events"
+                }
+              ]
+            }
+          }
+        ],
+        "max_wait_duration": "3d"
+      }
+    },
+    {
+      "id": "nudge",
+      "name": "Nudge",
+      "type": "function",
+      "config": {
+        "template_id": "template-webhook",
+        "inputs": {
+          "url": {
+            "value": "https://example.invalid/nudge"
+          }
+        }
+      }
+    },
+    {
+      "id": "exit_node",
+      "name": "Exit",
+      "type": "exit",
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "trigger_node",
+      "to": "wait_checkout",
+      "type": "continue"
+    },
+    {
+      "from": "wait_checkout",
+      "to": "exit_node",
+      "type": "branch",
+      "index": 0
+    },
+    {
+      "from": "wait_checkout",
+      "to": "nudge",
+      "type": "continue"
+    },
+    {
+      "from": "nudge",
+      "to": "exit_node",
+      "type": "continue"
+    }
+  ]
+}

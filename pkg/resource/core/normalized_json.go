@@ -101,10 +101,10 @@ func (v NormalizedJSON) StringSemanticEquals(_ context.Context, newValuable base
 		return false, diags
 	}
 
-	current, err := decodeJSONKeepingNumbers(v.ValueString())
+	current, err := DecodeJSONKeepingNumbers(v.ValueString())
 	if err == nil {
 		var proposed any
-		proposed, err = decodeJSONKeepingNumbers(newValue.ValueString())
+		proposed, err = DecodeJSONKeepingNumbers(newValue.ValueString())
 		if err == nil {
 			return jsonValuesEqual(current, proposed), diags
 		}
@@ -117,7 +117,9 @@ func (v NormalizedJSON) StringSemanticEquals(_ context.Context, newValuable base
 	return false, diags
 }
 
-func decodeJSONKeepingNumbers(s string) (any, error) {
+// DecodeJSONKeepingNumbers decodes JSON with every number kept as a json.Number, so integers
+// above 2^53 keep their exact value.
+func DecodeJSONKeepingNumbers(s string) (any, error) {
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.UseNumber()
 	var v any

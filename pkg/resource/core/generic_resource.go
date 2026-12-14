@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/posthog/terraform-provider/pkg/data"
 	"github.com/posthog/terraform-provider/pkg/httpclient"
@@ -56,6 +57,14 @@ type ResourcePlanModifier interface {
 // the provider before a move, so a mover cannot call the API. It works from the source state alone.
 type ResourceStateMover interface {
 	StateMovers() []resource.StateMover
+}
+
+// ConfigAwareOps is an optional interface for resources with write-only attributes. Terraform
+// leaves their values out of the plan and state, so only the configuration holds them. After
+// building a create or update request, GenericResource passes the configuration to ApplyConfig to
+// add them to the request. state is nil on create.
+type ConfigAwareOps[TFModel, APIRequest any] interface {
+	ApplyConfig(ctx context.Context, config TFModel, state *TFModel, request *APIRequest) diag.Diagnostics
 }
 
 // ManagedReadMarker is an optional interface for resources whose reads PostHog uses to mark the
@@ -166,6 +175,10 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) Create(
 	// Build request using resource-specific logic
 	request, diags := r.ops.BuildCreateRequest(ctx, plan)
 	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(r.applyConfig(ctx, req.Config, nil, &request)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -300,6 +313,10 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) Update(
 	// Build request using resource-specific logic
 	request, diags := r.ops.BuildUpdateRequest(ctx, plan, state)
 	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(r.applyConfig(ctx, req.Config, &state, &request)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -447,6 +464,21 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) MoveState(ctx contex
 		return nil
 	}
 	return mover.StateMovers()
+}
+
+func (r *GenericResource[TFModel, APIRequest, APIResponse]) applyConfig(ctx context.Context, config tfsdk.Config, state *TFModel, request *APIRequest) diag.Diagnostics {
+	ops, ok := any(r.ops).(ConfigAwareOps[TFModel, APIRequest])
+	if !ok {
+		return nil
+	}
+
+	var model TFModel
+	diags := config.Get(ctx, &model)
+	if diags.HasError() {
+		return diags
+	}
+	diags.Append(ops.ApplyConfig(ctx, model, state, request)...)
+	return diags
 }
 
 func (r *GenericResource[TFModel, APIRequest, APIResponse]) marksManagedOnRead() bool {

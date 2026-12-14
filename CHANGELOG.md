@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.13
+
+### Fixes
+
+- **`posthog_workflow`:** New resource to manage workflows: trigger, steps and settings. Secret step inputs go in the write-only `sensitive_inputs_wo` attribute, which needs Terraform 1.11 or later and keeps them out of state.
+
+## 1.1.12
+
+### Fixes
+
+- **`posthog_workload_trust_policy`:** New resource to track a Trusted Workload policy. It is import-only, because PostHog only lets an organization admin or owner change a policy in the app: import an existing policy, and `terraform plan` shows when it no longer matches your configuration.
+
 ## 1.1.11
 
 ### Fixes
