@@ -92,3 +92,43 @@ func StripFields(v interface{}, denylist map[string]struct{}) interface{} {
 		return val
 	}
 }
+
+// KeepConfiguredFields copies the value of every map key named in keys from
+// configured into stored, at the same position, and returns stored, which it
+// changes in place. It is for fields PostHog computes or rewrites when it saves
+// an object, such as a query's schema version or compiled bytecode: keeping the
+// configured value in state stops the server's value from showing as drift.
+// Both arguments are JSON-decoded values. Array elements are matched by index,
+// and a position where the two hold different types is left as stored.
+func KeepConfiguredFields(configured, stored interface{}, keys map[string]struct{}) interface{} {
+	switch configuredValue := configured.(type) {
+	case map[string]interface{}:
+		storedMap, ok := stored.(map[string]interface{})
+		if !ok {
+			return stored
+		}
+		for key, value := range configuredValue {
+			if _, keep := keys[key]; keep {
+				storedMap[key] = value
+				continue
+			}
+			if storedValue, exists := storedMap[key]; exists {
+				storedMap[key] = KeepConfiguredFields(value, storedValue, keys)
+			}
+		}
+		return storedMap
+	case []interface{}:
+		storedList, ok := stored.([]interface{})
+		if !ok {
+			return stored
+		}
+		for i := range storedList {
+			if i < len(configuredValue) {
+				storedList[i] = KeepConfiguredFields(configuredValue[i], storedList[i], keys)
+			}
+		}
+		return storedList
+	default:
+		return stored
+	}
+}
