@@ -176,6 +176,7 @@ func (p *PostHogProvider) Resources(_ context.Context) []func() frameworkresourc
 		posthogresource.NewSubscription,
 		posthogresource.NewSurvey,
 		posthogresource.NewWarehouseTable,
+		posthogresource.NewWorkflow,
 		posthogresource.NewWorkloadTrustPolicy,
 	}
 }

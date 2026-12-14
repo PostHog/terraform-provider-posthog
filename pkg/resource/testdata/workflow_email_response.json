@@ -1,0 +1,151 @@
+{
+  "actions": [
+    {
+      "id": "trigger_node",
+      "name": "Signed up",
+      "description": "",
+      "on_error": null,
+      "filters": null,
+      "type": "trigger",
+      "config": {
+        "type": "event",
+        "filters": {
+          "source": "events",
+          "events": [
+            {
+              "id": "user_signed_up",
+              "name": "user_signed_up",
+              "type": "events"
+            }
+          ],
+          "bytecode": [
+            "_H",
+            1,
+            32,
+            "user_signed_up",
+            32,
+            "event",
+            1,
+            1,
+            11
+          ],
+          "bytecode_contract": "3e27c521a9196793"
+        }
+      },
+      "output_variable": null
+    },
+    {
+      "id": "welcome",
+      "name": "Welcome email",
+      "description": "",
+      "on_error": null,
+      "filters": null,
+      "type": "function_email",
+      "config": {
+        "template_id": "template-email",
+        "inputs": {
+          "email": {
+            "value": {
+              "to": {
+                "email": "{{ person.properties.email }}",
+                "name": ""
+              },
+              "from": {
+                "email": "hello@example.com",
+                "name": "Example"
+              },
+              "subject": "Welcome",
+              "html": "<p>Hi {{ person.properties.name }}</p>",
+              "text": "Hi",
+              "design": {
+                "counters": {
+                  "u_row": 1,
+                  "u_column": 1,
+                  "u_content_html": 1
+                },
+                "schemaVersion": 16,
+                "body": {
+                  "id": "html-wrap-body",
+                  "headers": [],
+                  "footers": [],
+                  "rows": [
+                    {
+                      "id": "html-wrap-row",
+                      "cells": [
+                        1
+                      ],
+                      "columns": [
+                        {
+                          "id": "html-wrap-column",
+                          "contents": [
+                            {
+                              "id": "html-wrap-content",
+                              "type": "html",
+                              "values": {
+                                "html": "<p>Hi {{ person.properties.name }}</p>",
+                                "_meta": {
+                                  "htmlID": "u_content_html_1",
+                                  "htmlClassNames": "u_content_html"
+                                }
+                              }
+                            }
+                          ],
+                          "values": {
+                            "_meta": {
+                              "htmlID": "u_column_1",
+                              "htmlClassNames": "u_column"
+                            }
+                          }
+                        }
+                      ],
+                      "values": {
+                        "_meta": {
+                          "htmlID": "u_row_1",
+                          "htmlClassNames": "u_row"
+                        }
+                      }
+                    }
+                  ],
+                  "values": {}
+                }
+              }
+            },
+            "templating": "liquid",
+            "order": 0
+          }
+        },
+        "utm_params_from_default": [
+          "utm_source",
+          "utm_medium",
+          "utm_campaign",
+          "utm_content"
+        ],
+        "utm_tags_enabled": false,
+        "utm_params": {}
+      },
+      "output_variable": null
+    },
+    {
+      "id": "exit_node",
+      "name": "Exit",
+      "description": "",
+      "on_error": null,
+      "filters": null,
+      "type": "exit",
+      "config": {},
+      "output_variable": null
+    }
+  ],
+  "edges": [
+    {
+      "to": "welcome",
+      "type": "continue",
+      "from": "trigger_node"
+    },
+    {
+      "to": "exit_node",
+      "type": "continue",
+      "from": "welcome"
+    }
+  ]
+}
