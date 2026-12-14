@@ -167,6 +167,9 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) Create(
 	// Build request using resource-specific logic
 	request, diags := r.ops.BuildCreateRequest(ctx, plan)
 	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(r.applyConfig(ctx, req.Config, nil, &request)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -302,6 +305,9 @@ func (r *GenericResource[TFModel, APIRequest, APIResponse]) Update(
 	// Build request using resource-specific logic
 	request, diags := r.ops.BuildUpdateRequest(ctx, plan, state)
 	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(r.applyConfig(ctx, req.Config, &state, &request)...)
 	if resp.Diagnostics.HasError() {
 		return
