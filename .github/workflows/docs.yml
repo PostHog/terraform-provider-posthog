@@ -31,7 +31,7 @@ jobs:
         with:
           # Pinned rather than the action's default of latest; see the Terraform
           # matrix in test.yml for why and when to unpin.
-          terraform_version: '1.14.9'
+          terraform_version: '1.17.3'
           terraform_wrapper: false
 
       - name: Run make generate
