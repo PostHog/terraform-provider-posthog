@@ -230,7 +230,7 @@ func rateLimitError(resp *http.Response, body []byte) error {
 		after = " after waiting " + waited.String()
 	}
 	return fmt.Errorf("API error (status %d): rate limited by PostHog%s; stopped because %s. "+
-		"PostHog limits each personal API key per minute and per hour: lower Terraform's -parallelism, "+
+		"PostHog limits each API key per minute and per hour: lower Terraform's -parallelism, "+
 		"use a separate API key per configuration, or run again later. PostHog said: %s",
 		resp.StatusCode, after, reason, string(body))
 }

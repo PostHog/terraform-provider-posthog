@@ -71,7 +71,7 @@ func (p *PostHogProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 				Optional:  true,
 				Sensitive: true,
 				MarkdownDescription: fmt.Sprintf(
-					"PostHog personal API key. Can be set via `%s` environment variable.", EnvPostHogAPIKey,
+					"API key of a PostHog [service account](https://posthog.com/docs/api/service-accounts). Can be set via `%s` environment variable.", EnvPostHogAPIKey,
 				),
 			},
 			"project_id": schema.StringAttribute{
@@ -112,7 +112,7 @@ func (p *PostHogProvider) Configure(ctx context.Context, req provider.ConfigureR
 	}
 	if apiKey == "" {
 		resp.Diagnostics.AddError("Missing API key",
-			fmt.Sprintf("The provider requires a PostHog personal API key. Set it in configuration or as env var: %s.", EnvPostHogAPIKey))
+			fmt.Sprintf("The provider requires a PostHog API key. Create one for a service account, then set it in configuration or as env var: %s.", EnvPostHogAPIKey))
 		return
 	}
 
