@@ -16,7 +16,7 @@ type HogFunction struct {
 	Inputs         map[string]interface{}   `json:"inputs,omitempty"`
 	Filters        map[string]interface{}   `json:"filters,omitempty"`
 	Masking        map[string]interface{}   `json:"masking,omitempty"`
-	Mappings       []map[string]interface{} `json:"mappings,omitempty"`
+	Mappings       []interface{}            `json:"mappings,omitempty"`
 	IconURL        *string                  `json:"icon_url,omitempty"`
 	Template       *HogFunctionTemplate     `json:"template,omitempty"`
 	ExecutionOrder *int                     `json:"execution_order,omitempty"`
