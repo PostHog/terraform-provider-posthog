@@ -804,6 +804,49 @@ func TestMapResponseToModel_StripsCompiledFilterFields(t *testing.T) {
 	})
 }
 
+func TestMapResponseToModel_StripsCompiledMappingFields(t *testing.T) {
+	ctx := context.Background()
+	ops := HogFunctionOps{}
+	mappings := []interface{}{
+		map[string]interface{}{
+			"name": "Purchase",
+			"filters": map[string]interface{}{
+				"events":            []interface{}{map[string]interface{}{"id": "purchase", "name": "purchase", "type": "events"}},
+				"source":            "events",
+				"bytecode":          []interface{}{"_H", float64(1), float64(32)},
+				"bytecode_contract": "3e27c521a9196793",
+			},
+			"inputs": map[string]interface{}{
+				"eventName": map[string]interface{}{
+					"value":             "Purchase",
+					"bytecode":          []interface{}{"_H", float64(1), float64(32), "Purchase"},
+					"bytecode_contract": "3e27c521a9196793",
+					"order":             float64(0),
+				},
+			},
+			"inputs_schema": []interface{}{
+				map[string]interface{}{"key": "eventName", "type": "string", "required": true, "hidden": false},
+			},
+		},
+	}
+	configured := `[{"name":"Purchase","filters":{"events":[{"id":"purchase","name":"purchase","type":"events"}]},"inputs":{"eventName":{"value":"Purchase"}},"inputs_schema":[{"key":"eventName","type":"string","required":true}]}]`
+
+	t.Run("create and read keep the configured mappings", func(t *testing.T) {
+		model := &HogFunctionResourceTFModel{MappingsJSON: core.NewNormalizedJSONValue(configured)}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Mappings: mappings}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.JSONEq(t, configured, model.MappingsJSON.ValueString())
+	})
+
+	t.Run("import stores mappings without compiled server fields", func(t *testing.T) {
+		model := &HogFunctionResourceTFModel{MappingsJSON: core.NewNormalizedJSONNull()}
+		diags := ops.MapResponseToModel(ctx, httpclient.HogFunction{ID: "fn", Mappings: mappings}, model)
+		require.False(t, diags.HasError(), "%v", diags)
+		assert.NotContains(t, model.MappingsJSON.ValueString(), "bytecode")
+		assert.NotContains(t, model.MappingsJSON.ValueString(), `"order"`)
+	})
+}
+
 func TestHogFunctionDescription(t *testing.T) {
 	ctx := context.Background()
 	ops := HogFunctionOps{}
